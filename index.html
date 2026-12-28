@@ -629,11 +629,12 @@ function render(){
  else if(view==="accounts")html=viewAccounts();
  else if(view==="analysis")html=viewAnalysis();
  else if(view==="settings")html=viewSettings();
+ else if(view==="fixed")html=viewFixed();
  else if(view==="accDetail")html=viewAccDetail();
  else if(view==="accMonth")html=viewAccMonth();
  if(view==="accDetail"||view==="accMonth"){$("#app").innerHTML=html;return}
  html+='<nav class="nav">'+NAV.map(([v,ic,lb])=>
-  '<button class="'+(view===v?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
+  '<button class="'+(view===v||(v==="settings"&&view==="fixed")?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
  $("#app").innerHTML=html;
 }
 window.go=v=>{if(v==="add"){openTxForm();return}view=v;render();window.scrollTo(0,0)};
@@ -1195,26 +1196,28 @@ function viewAnalysis(){
 
 /* ---------- settings ---------- */
 function viewSettings(){
+ return '<div class="hd"><span style="width:44px"></span><div class="ttl">設定</div><span style="width:44px"></span></div>'+
+ '<div class="sec">基本設定</div><div class="rows">'+
+ '<div class="link-row" onclick="go(\'fixed\')"><span>固定収支</span><span class="mut">›</span></div>'+
+ '<div class="link-row" onclick="openCatManager(\'expense\')"><span>支出カテゴリ</span><span class="mut">›</span></div>'+
+ '<div class="link-row" onclick="openCatManager(\'income\')"><span>収入カテゴリ</span><span class="mut">›</span></div>'+
+ '<div class="link-row" onclick="manualSync(this)"><span>今すぐ同期</span><span class="mut">'+(data.lastSync?esc(String(data.lastSync).slice(5,16).replace("T"," ")):"")+" ›</span></div>"+
+ "</div>"+
+ '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
+}
+function viewFixed(){
  const monthly=data.fixed.filter(f=>f.group==="monthly");
  const none=data.fixed.filter(f=>f.group==="none");
  const fxRow=f=>'<div class="row" onclick="openFixedForm(\''+f.id+'\')"><div class="ic">'+
   catIcon(catByName(f.categoryName,f.type))+'</div><div class="main"><div class="name">'+esc(f.name)+"</div>"+
   '<div class="sub">'+(f.group==="monthly"?"毎月 ("+(f.day==="end"?"月末":f.day+"日")+")":esc(f.date||""))+" | "+esc(f.categoryName)+"</div></div>"+
   '<div><div class="amt">'+fmt(f.amount)+'</div><div class="amt-sub">'+esc(f.accountName)+"</div></div></div>";
- return '<div class="hd"><span style="width:44px"></span><div class="ttl">設定</div><span style="width:44px"></span></div>'+
- '<div class="sec">基本設定</div><div class="rows">'+
- '<div class="link-row" onclick="document.getElementById(\'fixedSec\').scrollIntoView({behavior:\'smooth\'})"><span>固定収支</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="openCatManager(\'expense\')"><span>支出カテゴリ</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="openCatManager(\'income\')"><span>収入カテゴリ</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="manualSync(this)"><span>今すぐ同期</span><span class="mut">'+(data.lastSync?esc(String(data.lastSync).slice(5,16).replace("T"," ")):"")+" ›</span></div>"+
- "</div>"+
- '<div class="sec" id="fixedSec">固定収支</div>'+
+ return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><span style="width:44px"></span></div>'+
  '<div class="sec" style="font-size:14px">毎月 (支出：'+fmt(monthly.reduce((s,f)=>s+f.amount,0))+")</div>"+
- '<div class="rows">'+monthly.map(fxRow).join("")+"</div>"+
+ '<div class="rows">'+(monthly.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<div class="sec" style="font-size:14px">しない (支出：'+fmt(none.reduce((s,f)=>s+f.amount,0))+")</div>"+
  '<div class="rows">'+(none.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
- '<button class="btn btn-sub" onclick="openFixedForm()">＋ 固定収支を追加</button>'+
- '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
+ '<button class="btn btn-sub" onclick="openFixedForm()">＋ 固定収支を追加</button>';
 }
 window.manualSync=async btn=>{
  if(syncing)return;
