@@ -1339,12 +1339,11 @@ function viewFixed(){
   const inc=list.filter(f=>f.type==="income").reduce((s,f)=>s+f.amount,0);
   return "支出："+fmt(exp)+(inc?"　収入："+fmt(inc):"");
  };
- return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><span style="width:44px"></span></div>'+
+ return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><button class="circle" onclick="openFixedForm()" aria-label="追加">＋</button></div>'+
  '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
  '<div class="rows">'+(monthly.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<div class="sec" style="font-size:14px">しない ('+secTotal(none)+")</div>"+
- '<div class="rows">'+(none.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
- '<button class="btn btn-sub" onclick="openFixedForm()">＋ 固定収支を追加</button>';
+ '<div class="rows">'+(none.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>";
 }
 window.manualSync=async btn=>{
  if(syncing)return;
