@@ -36,12 +36,10 @@ input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .cal-head button{color:var(--mut);font-size:19px;font-weight:300;padding:2px 10px}
 .dow,.cal{display:grid;grid-template-columns:repeat(7,1fr)}
 .dow div{text-align:center;color:var(--mut);font-size:10px;font-weight:500;letter-spacing:.18em;padding:3px 0 5px;border-bottom:1px solid var(--line)}
-.dow .sat{color:var(--blue)} .dow .sun{color:var(--red)}
 .cal div{min-height:52px;padding:5px 1px 3px;text-align:center;border-bottom:1px solid #1c1c1e;position:relative;cursor:pointer}
 .cal .d{font-size:12.5px;font-weight:400;line-height:1.25;font-variant-numeric:tabular-nums}
 .cal .other .d{color:#48484a}
-.cal .sat .d{color:var(--blue)} .cal .sun .d{color:var(--red)}
-.cal .today .d{background:var(--orange);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}
+.cal .today .d{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid #fff;border-radius:50%;box-sizing:border-box}
 .cal .sel{background:#1c1c1e;border-radius:10px}
 .cal .dots{display:flex;justify-content:center;gap:3px;height:5px;margin-top:5px}
 .cal .dot{width:5px;height:5px;border-radius:50%;flex:none}
@@ -72,7 +70,6 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .day-card.open .day-head .chev{transform:rotate(90deg)}
 .day-head .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .day-head .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
-.day-head .dwd.sat{color:var(--blue)} .day-head .dwd.sun{color:var(--red)}
 .day-head .dsum{color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .day-head .dtot{margin-left:auto;font-size:14.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 /* accounts */
@@ -527,13 +524,13 @@ function viewHome(){
  const plans=plansWithStatus(curYM);
  let cal="";
  if(homeMode==="cal"){
-  cal='<div class="dow">'+["月","火","水","木","金","土","日"].map((d,i)=>'<div class="'+(i===5?"sat":i===6?"sun":"")+'">'+d+"</div>").join("")+"</div><div class='cal'>";
+  cal='<div class="dow">'+["月","火","水","木","金","土","日"].map(d=>"<div>"+d+"</div>").join("")+"</div><div class='cal'>";
   for(let i=0;i<startDow;i++){const d=new Date(y,m-1,i-startDow+1);
    cal+='<div class="other"><span class="d">'+d.getDate()+'</span><span class="dots"></span></div>'}
   for(let d=1;d<=days;d++){
    const date=curYM+"-"+String(d).padStart(2,"0"),dow=new Date(y,m-1,d).getDay();
-   cal+='<div class="'+(dow===0?"sun":dow===6?"sat":"")+(date===todayStr()?" today":"")+(date===selDate?" sel":"")+
-    '" onclick="selDate=\''+date+'\';render()"><span class="d">'+(date===todayStr()?"今日":d)+"</span>"+
+   cal+='<div class="'+(date===todayStr()?"today":"")+(date===selDate?" sel":"")+
+    '" onclick="selDate=\''+date+'\';render()"><span class="d">'+d+"</span>"+
     dayDots(date,plans)+"</div>";
   }
   cal+="</div>";
@@ -549,7 +546,7 @@ function viewHome(){
   '<button onclick="moveMonth(\'home\',1)">›</button></div>'+cal;
  if(homeMode==="list"){
   const ms=sums(monthTx(curYM));
-  h+='<div class="sec">収入:'+fmt(ms.inc)+"　支出:"+fmt(ms.exp)+"</div>";
+  h+='<div class="sec">収入:<span class="blue">'+fmt(ms.inc)+'</span>　支出:<span class="red">'+fmt(ms.exp)+"</span></div>";
   let any=false;
   for(let d=1;d<=days;d++){
    const date=curYM+"-"+String(d).padStart(2,"0");
@@ -560,23 +557,23 @@ function viewHome(){
    const tra=txs.filter(t=>t.type==="transfer"||t.excluded)
     .reduce((a,t)=>a+t.amount,0);
    const parts=[];
-   if(ds.exp)parts.push("支出 "+fmt(ds.exp));
-   if(ds.inc)parts.push("収入 "+fmt(ds.inc));
+   if(ds.exp)parts.push('支出 <span class="red">'+fmt(ds.exp)+"</span>");
+   if(ds.inc)parts.push('収入 <span class="blue">'+fmt(ds.inc)+"</span>");
    if(tra)parts.push("振替 "+fmt(tra));
    const open=openDays.has(date);
    h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
-    '<span class="dnum">'+d+'</span><span class="dwd'+(wdi===6?" sat":wdi===0?" sun":"")+'">'+
+    '<span class="dnum">'+d+'</span><span class="dwd">'+
     ["日","月","火","水","木","金","土"][wdi]+"</span>"+
     '<span class="dsum">'+parts.join("　")+"</span>"+
-    '<span class="dtot '+(ds.net<0?"red":ds.net>0?"green":"mut")+'">'+fmt(ds.net)+'</span><span class="chev">›</span></div>'+
+    '<span class="dtot '+(ds.net<0?"red":ds.net>0?"blue":"mut")+'">'+fmt(ds.net)+'</span><span class="chev">›</span></div>'+
     (open?txs.map(txRow).join(""):"")+"</div>";
   }
   if(!any)h+='<div class="rows"><div class="empty">明細がありません</div></div>';
   return h;
  }
  const exp=dayTx.filter(t=>t.type==="expense"),inc=dayTx.filter(t=>t.type==="income"),tra=dayTx.filter(t=>t.type==="transfer"||t.excluded);
- if(s.exp||exp.length)h+='<div class="sec">支出:'+fmt(s.exp)+'</div><div class="rows">'+exp.map(txRow).join("")+"</div>";
- if(s.inc||inc.length)h+='<div class="sec">収入:'+fmt(s.inc)+'</div><div class="rows">'+inc.map(txRow).join("")+"</div>";
+ if(s.exp||exp.length)h+='<div class="sec">支出:<span class="red">'+fmt(s.exp)+'</span></div><div class="rows">'+exp.map(txRow).join("")+"</div>";
+ if(s.inc||inc.length)h+='<div class="sec">収入:<span class="blue">'+fmt(s.inc)+'</span></div><div class="rows">'+inc.map(txRow).join("")+"</div>";
  if(tra.length)h+='<div class="sec">振替:'+fmt(tra.reduce((a,t)=>a+t.amount,0))+'</div><div class="rows">'+tra.map(txRow).join("")+"</div>";
  const openPlans=dayPlans.filter(p=>!p.matchedTx);
  if(openPlans.length)h+='<div class="sec">固定収支（予定）</div><div class="rows">'+openPlans.map(planRow).join("")+"</div>";
@@ -587,7 +584,7 @@ function viewHome(){
 }
 function txRow(t){
  const acc=accById(t.accountId);
- const amtCls=t.type==="income"?"green":"";
+ const amtCls=t.type==="income"?"blue":"";
  return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+txIcon(t)+'</div>'+
  '<div class="main"><div class="name">'+esc(txCategoryName(t))+(txCategoryName(t)==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
  '<div class="sub">'+esc(t.memo||"")+"</div></div>"+
