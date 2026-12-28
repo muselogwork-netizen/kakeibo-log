@@ -614,7 +614,7 @@ function viewHome(){
   '<button onclick="moveMonth(\'home\',1)">›</button></div>'+cal;
  if(homeMode==="list"){
   const ms=sums(monthTx(curYM));
-  h+='<div class="sec">収入:<span class="blue">'+fmt(ms.inc)+'</span>　支出:<span class="red">'+fmt(ms.exp)+"</span></div>";
+  h+='<div class="sec">支出：<span class="red">'+fmt(ms.exp)+'</span>　収入：<span class="blue">'+fmt(ms.inc)+"</span></div>";
   let any=false;
   for(let d=1;d<=days;d++){
    const date=curYM+"-"+String(d).padStart(2,"0");
@@ -640,9 +640,9 @@ function viewHome(){
   return h;
  }
  const exp=dayTx.filter(t=>t.type==="expense"),inc=dayTx.filter(t=>t.type==="income"),tra=dayTx.filter(t=>t.type==="transfer"||t.excluded);
- if(s.exp||exp.length)h+='<div class="sec">支出:<span class="red">'+fmt(s.exp)+'</span></div><div class="rows">'+exp.map(txRow).join("")+"</div>";
- if(s.inc||inc.length)h+='<div class="sec">収入:<span class="blue">'+fmt(s.inc)+'</span></div><div class="rows">'+inc.map(txRow).join("")+"</div>";
- if(tra.length)h+='<div class="sec">振替:'+fmt(tra.reduce((a,t)=>a+t.amount,0))+'</div><div class="rows">'+tra.map(txRow).join("")+"</div>";
+ if(s.exp||exp.length)h+='<div class="sec">支出：<span class="red">'+fmt(s.exp)+'</span></div><div class="rows">'+exp.map(txRow).join("")+"</div>";
+ if(s.inc||inc.length)h+='<div class="sec">収入：<span class="blue">'+fmt(s.inc)+'</span></div><div class="rows">'+inc.map(txRow).join("")+"</div>";
+ if(tra.length)h+='<div class="sec">振替：'+fmt(tra.reduce((a,t)=>a+t.amount,0))+'</div><div class="rows">'+tra.map(txRow).join("")+"</div>";
  const openPlans=dayPlans.filter(p=>!p.matchedTx);
  if(openPlans.length)h+='<div class="sec">固定収支（予定）</div><div class="rows">'+openPlans.map(planRow).join("")+"</div>";
  const matched=dayPlans.filter(p=>p.matchedTx&&p.bigDiff);
@@ -777,7 +777,7 @@ function viewAccounts(){
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
  '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
  '<div class="sec">アカウント一覧</div>'+sortBar+'<div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
- (data.lastSync?'<p class="mut" style="font-size:12px">最終同期: '+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
+ (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
 window.openAccForm=id=>{
  const a=id?accById(id):{name:"",icon:"bank",excludeAsset:false,initialBalance:0};
@@ -876,9 +876,9 @@ function viewAccDetail(){
   const tap=mode==="month"?"openAccMonth('"+k+"')":"setAccDetailMode('month')";
   h+='<div class="accd-period">'+label+'</div>'+
   '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
-   '<div><span class="lb">収支:</span><span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+'</span></div>'+
-   '<div><span class="lb">振替:</span><span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+'</span></div></div>'+
-   '<div class="right"><span class="lb">残高:</span><span class="'+signCls(endBal)+'">'+fmtAcc(endBal)+'</span></div>'+
+   '<div><span class="lb">収支：</span><span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+'</span></div>'+
+   '<div><span class="lb">振替：</span><span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+'</span></div></div>'+
+   '<div class="right"><span class="lb">残高：</span><span class="'+signCls(endBal)+'">'+fmtAcc(endBal)+'</span></div>'+
    '<span class="chev">›</span></div>';
  }
  h+='<div class="accd-pad"></div>'+
@@ -925,7 +925,7 @@ function accTxRow(a,t,balAfter){
  '<div class="main"><div class="name">'+esc(title)+'</div>'+
  '<div class="sub">'+esc(sub)+"</div></div>"+
  '<div><div class="amt">'+amt+'</div>'+
- (balAfter!=null?'<div class="amt-sub">残高:<span class="'+signCls(balAfter)+'">'+fmtAcc(balAfter)+"</span></div>":"")+"</div></div>";
+ (balAfter!=null?'<div class="amt-sub">残高：<span class="'+signCls(balAfter)+'">'+fmtAcc(balAfter)+"</span></div>":"")+"</div></div>";
 }
 function viewAccMonth(){
  const a=accById(accDetailId);
@@ -963,8 +963,8 @@ function viewAccMonth(){
   const txs=shown.filter(t=>t.date===date).slice().reverse();
   const tt=accTotals(a,txs);
   const parts=[];
-  if(tt.shuushi)parts.push('収支:<span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+"</span>");
-  if(tt.transfer)parts.push('振替:<span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+"</span>");
+  if(tt.shuushi)parts.push('収支：<span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+"</span>");
+  if(tt.transfer)parts.push('振替：<span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+"</span>");
   const dd=Number(date.slice(8,10));
   const wd=["日","月","火","水","木","金","土"][new Date(y,m-1,dd).getDay()];
   h+='<div class="accm-day"><div class="d">'+m+"月"+dd+"日("+wd+")</div>"+
@@ -1001,7 +1001,7 @@ function viewAnalysis(){
  if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
  h+='<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
  '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>"<div><i style='background:"+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"+
- '<div style="font-size:19px;font-weight:700;margin:10px 2px">合計: '+fmt(total)+"　1日平均: "+fmt(total/days)+"</div>"+
+ '<div style="font-size:19px;font-weight:700;margin:10px 2px">合計：'+fmt(total)+"　1日平均："+fmt(total/days)+"</div>"+
   '<table class="rank"><tr><th>#</th><th>カテゴリ</th><th class="r">金額</th><th class="r">割合</th></tr>'+
  sorted.map(([k,v],i)=>{const c=catByName(k,anaKind);
   return "<tr><td style='border-left:4px solid "+PIE_COLORS[i%PIE_COLORS.length]+"'>"+(i+1)+"</td><td>"+catIcon(c)+esc(k)+
@@ -1025,9 +1025,9 @@ function viewSettings(){
  '<div class="link-row" onclick="manualSync(this)"><span>今すぐ同期</span><span class="mut">'+(data.lastSync?esc(String(data.lastSync).slice(5,16).replace("T"," ")):"")+" ›</span></div>"+
  "</div>"+
  '<div class="sec" id="fixedSec">固定収支</div>'+
- '<div class="sec" style="font-size:14px">毎月 (支出:'+fmt(monthly.reduce((s,f)=>s+f.amount,0))+")</div>"+
+ '<div class="sec" style="font-size:14px">毎月 (支出：'+fmt(monthly.reduce((s,f)=>s+f.amount,0))+")</div>"+
  '<div class="rows">'+monthly.map(fxRow).join("")+"</div>"+
- '<div class="sec" style="font-size:14px">しない (支出:'+fmt(none.reduce((s,f)=>s+f.amount,0))+")</div>"+
+ '<div class="sec" style="font-size:14px">しない (支出：'+fmt(none.reduce((s,f)=>s+f.amount,0))+")</div>"+
  '<div class="rows">'+(none.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<button class="btn btn-sub" onclick="openFixedForm()">＋ 固定収支を追加</button>'+
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
