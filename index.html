@@ -149,6 +149,31 @@ img,svg,table{max-width:100%}
 .picker-head{display:flex;align-items:center;gap:10px;margin:6px 0 22px}
 .picker-head .ttl{flex:1;text-align:center;font-size:15px;font-weight:600}
 
+/* category edit / picker grid (毎日家計簿風) */
+.cat-top{display:flex;align-items:center;gap:10px;margin:6px 0 18px}
+.cat-top .seg{flex:1;min-width:0}
+.cat-top .seg button{padding:8px 4px;font-size:13.5px;font-weight:600}
+.cat-top .seg button.on{color:#fff}
+.cat-back{width:46px;height:46px;border-radius:50%;background:var(--card);font-size:22px;flex:none;line-height:1}
+.cat-sort-btn{height:46px;border-radius:999px;background:var(--card);padding:0 18px;font-weight:600;font-size:13.5px;flex:none}
+.cat-sort-btn.on{color:var(--accent)}
+.cat-tabs{display:flex;align-items:center;gap:26px;margin:0 2px 16px;font-size:14px;font-weight:600}
+.cat-tabs button{color:var(--mut);padding:4px 2px 7px;border-bottom:2px solid transparent}
+.cat-tabs button.on{color:#fff;border-bottom-color:#fff}
+.cat-tabs .gear{width:17px;height:17px;vertical-align:-3px;margin-right:5px}
+.cat-grid .cat-cell{padding:16px 2px 13px;border-radius:14px}
+.cat-grid .cat-cell .nm{font-size:12.5px;font-weight:500;line-height:1.35;display:block;word-break:break-all}
+.cat-cell .ic svg{width:27px;height:27px}
+.cat-cell.add .plus{width:27px;height:27px;border-radius:50%;background:var(--accent);color:#fff;
+ display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:500;margin:0 auto 5px;line-height:1}
+.cat-cell.sel{border-color:var(--accent)}
+.cat-note{color:var(--mut);font-size:12px;margin:0 2px 12px}
+.sort-bar{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:999px;
+ padding:7px 8px 7px 16px;margin:0 0 14px;font-size:13px}
+.sort-bar .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sort-bar button{width:40px;height:36px;border-radius:999px;background:var(--card2);font-size:16px;flex:none}
+.sort-bar button:disabled{opacity:.35}
+
 </style></head><body>
 <div id="app" class="wrap"></div>
 <div id="modal"></div><div id="toast"></div>
@@ -745,18 +770,28 @@ window.setFormType=v=>{
  }
  renderTxForm();
 };
+function catGridHTML(kind,cellOnclick,selId){
+ const cats=data.categories[kind];
+ return '<div class="cat-grid">'+cats.map(c=>
+  '<div class="cat-cell'+(selId===c.id?" on sel":"")+'" onclick="'+cellOnclick+'(\''+c.id+'\')">'+
+  '<span class="ic">'+catIcon(c)+'</span><span class="nm">'+esc(c.name)+"</span></div>").join("")+
+  '<div class="cat-cell add" onclick="addCatPrompt(\''+kind+'\')">'+
+  '<span class="plus">＋</span><span class="nm">カテゴリ追加</span></div></div>';
+}
 window.openCatPicker=()=>{
- readFormInputs();
- const cats=data.categories[formState.type];
+ readFormInputs();catMgr._open=false;
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
- '<div class="picker-head"><button class="entry-x" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">カテゴリ</div><span style="width:52px"></span></div>'+
- '<div class="cat-grid">'+cats.map(c=>
-  '<div class="cat-cell'+(formState.catId===c.id?" on":"")+'" onclick="pickCat(\''+c.id+'\')">'+
-  '<span class="ic">'+catIcon(c)+'</span><span class="nm">'+esc(c.name)+"</span></div>").join("")+"</div>"+
+ '<div class="cat-top"><button class="cat-back" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
+ '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
+  '<button class="'+(formState.type===v?"on":"")+'" onclick="switchPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<span style="width:46px;flex:none"></span></div>'+
+ catGridHTML(formState.type,"pickCat",formState.catId)+
  "</div></div>";
 };
 window.pickCat=id=>{formState.catId=id;renderTxForm()};
+window.switchPickerType=v=>{if(formState.type===v)return;formState.type=v;
+ if(!data.categories[v].some(c=>c.id===formState.catId))formState.catId=null;
+ openCatPicker()};
 window.openAccPicker=which=>{
  readFormInputs();
  const cur=which==="to"?formState.toAccId:formState.accId;
@@ -853,27 +888,78 @@ window.delFixed=id=>{if(!confirm("この固定収支を削除しますか？"))r
  data.fixed=data.fixed.filter(f=>f.id!==id);save();closeModal();render()};
 
 /* ---------- category manager ---------- */
-window.openCatManager=kind=>{
- const cats=data.categories[kind];
- $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
- "<h2>カテゴリ（"+(kind==="expense"?"支出":"収入")+"）</h2>"+
- '<div class="rows">'+cats.map((c,i)=>
-   '<div class="row"><div class="ic">'+catIcon(c)+'</div><div class="main"><div class="name">'+esc(c.name)+"</div></div>"+
-  '<button class="pill" onclick="moveCat(\''+kind+"',"+i+',-1)">↑</button>'+
-  '<button class="pill" onclick="moveCat(\''+kind+"',"+i+',1)">↓</button>'+
-  '<button class="pill" onclick="delCat(\''+kind+"','"+c.id+'\')">削除</button></div>').join("")+"</div>"+
- '<div class="field" style="margin-top:14px"><label>追加（名前）</label>'+
- '<input id="newCatName" placeholder="カテゴリ名"></div>'+
- '<button class="btn" onclick="addCat(\''+kind+'\')">追加</button>'+
- '<button class="btn btn-sub" onclick="closeModal();render()">閉じる</button></div></div>';
+let catMgr={kind:"expense",mode:"all",selId:null};
+window.openCatManager=kind=>{catMgr={kind:kind||"expense",mode:"all",selId:null};renderCatManager()};
+window.setCatMgrKind=kind=>{catMgr.kind=kind;catMgr.selId=null;renderCatManager()};
+window.setCatMgrMode=mode=>{catMgr.mode=mode;catMgr.selId=null;renderCatManager()};
+window.toggleCatSort=()=>{catMgr.mode=catMgr.mode==="sort"?"all":"sort";catMgr.selId=null;renderCatManager()};
+function renderCatManager(){
+ catMgr._open=true;
+ const{kind,mode,selId}=catMgr;
+ const sel=data.categories[kind].find(c=>c.id===selId);
+ const idx=sel?data.categories[kind].indexOf(sel):-1;
+ let note="";
+ if(mode==="manage")note='<p class="cat-note">カテゴリをタップすると名前の変更・削除ができます</p>';
+ if(mode==="sort")note='<div class="sort-bar"><span class="nm">'+(sel?esc(sel.name):"動かすカテゴリをタップ")+"</span>"+
+  '<button onclick="moveSelCat(-1)"'+(!sel||idx<=0?" disabled":"")+' aria-label="前へ">◀</button>'+
+  '<button onclick="moveSelCat(1)"'+(!sel||idx>=data.categories[kind].length-1?" disabled":"")+' aria-label="後へ">▶</button></div>';
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="cat-top"><button class="cat-back" onclick="closeModal();render()" aria-label="戻る">‹</button>'+
+ '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
+  '<button class="'+(kind===v?"on":"")+'" onclick="setCatMgrKind(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<button class="cat-sort-btn'+(mode==="sort"?" on":"")+'" onclick="toggleCatSort()">'+(mode==="sort"?"完了":"ソート")+"</button></div>"+
+ '<div class="cat-tabs">'+
+ '<button class="'+(mode==="all"?"on":"")+'" onclick="setCatMgrMode(\'all\')">すべて</button>'+
+ '<button onclick="addCatPrompt(\''+kind+'\')">＋ 追加</button>'+
+ '<button class="'+(mode==="manage"?"on":"")+'" onclick="setCatMgrMode(\'manage\')">'+
+  svgIcon("navGear").replace("<svg",'<svg class="gear"')+"管理</button></div>"+
+ note+catGridHTML(kind,"catCellTap",mode==="sort"?selId:null)+
+ "</div></div>";
+}
+window.catCellTap=id=>{
+ if(catMgr.mode==="sort"){catMgr.selId=catMgr.selId===id?null:id;renderCatManager();return}
+ if(catMgr.mode==="manage"){openCatEdit(id);return}
 };
-window.moveCat=(kind,i,d)=>{const a=data.categories[kind],j=i+d;
- if(j<0||j>=a.length)return;[a[i],a[j]]=[a[j],a[i]];save();openCatManager(kind)};
+window.moveSelCat=d=>{
+ const a=data.categories[catMgr.kind];
+ const i=a.findIndex(c=>c.id===catMgr.selId),j=i+d;
+ if(i<0||j<0||j>=a.length)return;
+ [a[i],a[j]]=[a[j],a[i]];save();renderCatManager();
+};
+window.openCatEdit=id=>{
+ const c=data.categories[catMgr.kind].find(x=>x.id===id);if(!c)return;
+ $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)renderCatManager()"><div class="sheet">'+
+ "<h2>カテゴリの編集</h2>"+
+ '<div class="field"><label>名前</label><input id="editCatName" value="'+esc(c.name)+'"></div>'+
+ '<button class="btn" onclick="saveCatName(\''+id+'\')">保存</button>'+
+ '<button class="btn btn-danger" onclick="delCat(\''+catMgr.kind+"','"+id+'\')">削除</button>'+
+ '<button class="btn btn-sub" onclick="renderCatManager()">キャンセル</button></div></div>';
+};
+window.saveCatName=id=>{
+ const c=data.categories[catMgr.kind].find(x=>x.id===id);if(!c)return;
+ const name=$("#editCatName").value.trim();if(!name){toast("名前を入力してね");return}
+ const old=c.name;
+ if(name!==old){
+  c.name=name;
+  if(CAT_ICON_BY_NAME[name])c.icon=CAT_ICON_BY_NAME[name];
+  for(const t of data.transactions)if(t.categoryId===id)t.categoryName=name;
+  for(const f of data.fixed)if(f.categoryName===old&&(f.type||"expense")===catMgr.kind)f.categoryName=name;
+  for(const k of Object.keys(data.descMap))if(data.descMap[k]===old)data.descMap[k]=name;
+ }
+ save();renderCatManager();toast("保存しました");
+};
 window.delCat=(kind,id)=>{if(!confirm("このカテゴリを削除しますか？"))return;
- data.categories[kind]=data.categories[kind].filter(c=>c.id!==id);save();openCatManager(kind)};
-window.addCat=kind=>{const name=$("#newCatName").value.trim();if(!name)return;
- data.categories[kind].push({id:uid(),name,icon:CAT_ICON_BY_NAME[name]||"tag"});
- save();openCatManager(kind)};
+ data.categories[kind]=data.categories[kind].filter(c=>c.id!==id);
+ if(catMgr.selId===id)catMgr.selId=null;
+ save();renderCatManager()};
+window.addCatPrompt=kind=>{
+ const name=(prompt("カテゴリ名を入力してね")||"").trim();if(!name)return;
+ if(data.categories[kind].some(c=>c.name===name)){toast("同じ名前のカテゴリがあるよ");return}
+ const c={id:uid(),name,icon:CAT_ICON_BY_NAME[name]||"tag"};
+ data.categories[kind].push(c);save();
+ if(!catMgr._open&&formState){pickCat(c.id);toast("追加しました");return}
+ catMgr.kind=kind;renderCatManager();toast("追加しました");
+};
 
 /* ---------- init ---------- */
 (async()=>{
