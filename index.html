@@ -176,10 +176,6 @@ img,svg,table{max-width:100%}
 .cat-back{width:46px;height:46px;border-radius:50%;background:var(--card);font-size:22px;flex:none;line-height:1}
 .cat-sort-btn{height:46px;border-radius:999px;background:var(--card);padding:0 18px;font-weight:600;font-size:13.5px;flex:none}
 .cat-sort-btn.on{color:var(--accent)}
-.cat-tabs{display:flex;align-items:center;gap:26px;margin:0 2px 16px;font-size:14px;font-weight:600}
-.cat-tabs button{color:var(--mut);padding:4px 2px 7px;border-bottom:2px solid transparent}
-.cat-tabs button.on{color:#fff;border-bottom-color:#fff}
-.cat-tabs .gear{width:17px;height:17px;vertical-align:-3px;margin-right:5px}
 .cat-grid .cat-cell{padding:16px 2px 13px;border-radius:14px}
 .cat-grid .cat-cell .nm{font-size:12.5px;font-weight:500;line-height:1.35;display:block;word-break:break-all}
 .cat-cell .ic svg{width:27px;height:27px}
@@ -1208,8 +1204,8 @@ function viewSettings(){
  return '<div class="hd"><span style="width:44px"></span><div class="ttl">設定</div><span style="width:44px"></span></div>'+
  '<div class="sec">基本設定</div><div class="rows">'+
  '<div class="link-row" onclick="document.getElementById(\'fixedSec\').scrollIntoView({behavior:\'smooth\'})"><span>固定収支</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="openCatManager(\'expense\')"><span>カテゴリ（支出）</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="openCatManager(\'income\')"><span>カテゴリ（収入）</span><span class="mut">›</span></div>'+
+ '<div class="link-row" onclick="openCatManager(\'expense\')"><span>支出カテゴリ</span><span class="mut">›</span></div>'+
+ '<div class="link-row" onclick="openCatManager(\'income\')"><span>収入カテゴリ</span><span class="mut">›</span></div>'+
  '<div class="link-row" onclick="manualSync(this)"><span>今すぐ同期</span><span class="mut">'+(data.lastSync?esc(String(data.lastSync).slice(5,16).replace("T"," ")):"")+" ›</span></div>"+
  "</div>"+
  '<div class="sec" id="fixedSec">固定収支</div>'+
@@ -1427,38 +1423,24 @@ window.delFixed=id=>{if(!confirm("この固定収支を削除しますか？"))r
  data.fixed=data.fixed.filter(f=>f.id!==id);save();closeModal();render()};
 
 /* ---------- category manager ---------- */
-let catMgr={kind:"expense",mode:"all",selId:null};
-window.openCatManager=kind=>{catMgr={kind:kind||"expense",mode:"all",selId:null};renderCatManager()};
-window.setCatMgrKind=kind=>{catMgr.kind=kind;catMgr.selId=null;renderCatManager()};
-window.setCatMgrMode=mode=>{catMgr.mode=mode;catMgr.selId=null;renderCatManager()};
-window.toggleCatSort=()=>{catMgr.mode=catMgr.mode==="sort"?"all":"sort";catMgr.selId=null;renderCatManager()};
+let catMgr={kind:"expense"};
+window.openCatManager=kind=>{catMgr={kind:kind||"expense"};renderCatManager()};
+window.setCatMgrKind=kind=>{catMgr.kind=kind;renderCatManager()};
 function renderCatManager(){
  catMgr._open=true;
- const{kind,mode,selId}=catMgr;
- const sel=data.categories[kind].find(c=>c.id===selId);
- const idx=sel?data.categories[kind].indexOf(sel):-1;
- let note="";
- if(mode==="manage")note='<p class="cat-note">タップで名前の変更・削除、長押しドラッグで並べ替えができます</p>';
- if(mode==="sort")note='<div class="sort-bar"><span class="nm">'+(sel?esc(sel.name):"動かすカテゴリをタップ")+"</span>"+
-  '<button onclick="moveSelCat(-1)"'+(!sel||idx<=0?" disabled":"")+' aria-label="前へ">◀</button>'+
-  '<button onclick="moveSelCat(1)"'+(!sel||idx>=data.categories[kind].length-1?" disabled":"")+' aria-label="後へ">▶</button></div>';
+ const{kind}=catMgr;
+ const note='<p class="cat-note">カテゴリをタップすると名前の変更・削除ができます。長押しドラッグで並べ替えもできます</p>';
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="cat-top"><button class="cat-back" onclick="closeModal();render()" aria-label="戻る">‹</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(kind===v?"on":"")+'" onclick="setCatMgrKind(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<button class="cat-sort-btn'+(mode==="sort"?" on":"")+'" onclick="toggleCatSort()">'+(mode==="sort"?"完了":"ソート")+"</button></div>"+
- '<div class="cat-tabs">'+
- '<button class="'+(mode==="all"?"on":"")+'" onclick="setCatMgrMode(\'all\')">すべて</button>'+
- '<button onclick="addCatPrompt(\''+kind+'\')">＋ 追加</button>'+
- '<button class="'+(mode==="manage"?"on":"")+'" onclick="setCatMgrMode(\'manage\')">'+
-  svgIcon("navGear").replace("<svg",'<svg class="gear"')+"管理</button></div>"+
- note+catGridHTML(kind,"catCellTap",mode==="sort"?selId:null,true)+
+ '<span style="width:46px;flex:none"></span></div>'+
+ note+catGridHTML(kind,"catCellTap",null,true)+
  "</div></div>";
 }
 window.catCellTap=id=>{
  if(Date.now()<catDrag.suppressUntil)return; // 長押しドラッグ直後のタップは無効
- if(catMgr.mode==="sort"){catMgr.selId=catMgr.selId===id?null:id;renderCatManager();return}
- if(catMgr.mode==="manage"){openCatEdit(id);return}
+ openCatEdit(id);
 };
 /* 長押し→ドラッグで並べ替え（4列グリッド、指に追従し他がずれる。離したら保存） */
 let catDrag={suppressUntil:0,state:null};
