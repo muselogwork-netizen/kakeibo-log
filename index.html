@@ -79,7 +79,8 @@ table.rank .r{text-align:right}
 border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rgba(0,0,0,.6)}
 .nav button{flex:1;padding:5px 0 3px;font-size:10.5px;color:#d1d1d6;display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:999px}
 .nav button.on{background:var(--card2);color:var(--accent)}
-.nav .ic{font-size:21px;line-height:1.15}
+.nav .ic{display:block;line-height:0}
+.nav .ic svg{width:23px;height:23px;display:block}
 /* form/modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:50;display:flex;align-items:flex-end}
 .sheet{background:#1c1c1e;width:100%;max-width:480px;margin:0 auto;border-radius:20px 20px 0 0;
@@ -149,6 +150,11 @@ const P={
  tag:'<path d="M3.5 12.5v-9h9L21 12l-8.5 8.5L3.5 12.5z"/><circle cx="8" cy="8" r="1.4"/>',
  borrow:'<rect x="3" y="7" width="15" height="10" rx="2"/><circle cx="10.5" cy="12" r="2.6"/><path d="M21 12h-4.5M18.8 9.8L16.6 12l2.2 2.2"/>',
  question:'<circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.5A2.4 2.4 0 1 1 12 12v1.5"/><path d="M12 17h.01"/>',
+ navHome:'<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
+ navBank:'<path d="M3.5 9.5L12 4l8.5 5.5M5 9.5V18M9.7 9.5V18M14.3 9.5V18M19 9.5V18M3.5 20.5h17M3.5 18h17"/>',
+ navPlus:'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+ navPie:'<path d="M12 3.5A8.5 8.5 0 1 0 20.5 12H12V3.5z"/><path d="M15 3.8A8.5 8.5 0 0 1 20.2 9H15V3.8z"/>',
+ navGear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
 };
 const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow"};
 function svgIcon(key){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(P[key]||P.tag)+"</svg>"}
@@ -356,7 +362,7 @@ function renderAuthKeep(email){const e=$("#authEmail");if(e)e.value=email}
 window.logout=async()=>{if(sb)await sb.auth.signOut();user=null;renderAuth()};
 
 /* ---------- nav / render ---------- */
-const NAV=[["home","🏠","家計簿"],["accounts","🏦","アカウント"],["add","＋","新規追加"],["analysis","📊","分析"],["settings","⚙️","設定"]];
+const NAV=[["home","navHome","家計簿"],["accounts","navBank","アカウント"],["add","navPlus","新規追加"],["analysis","navPie","分析"],["settings","navGear","設定"]];
 function render(){
  if(!user&&sb){renderAuth();return}
  let html="";
@@ -365,7 +371,7 @@ function render(){
  else if(view==="analysis")html=viewAnalysis();
  else if(view==="settings")html=viewSettings();
  html+='<nav class="nav">'+NAV.map(([v,ic,lb])=>
-  '<button class="'+(view===v?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+ic+"</span>"+lb+"</button>").join("")+"</nav>";
+  '<button class="'+(view===v?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
  $("#app").innerHTML=html;
 }
 window.go=v=>{if(v==="add"){openTxForm();return}view=v;render();window.scrollTo(0,0)};
