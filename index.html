@@ -177,7 +177,6 @@ img,svg,table{max-width:100%}
 .accd-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .accd-back{width:46px;height:46px;border-radius:50%;background:var(--card);font-size:22px;flex:none;line-height:1}
 .row.sel{box-shadow:inset 0 0 0 2px var(--accent)}
-.acc-edit-btn{flex:none;height:32px;border-radius:999px;background:var(--card2);padding:0 14px;font-size:13px;font-weight:600}
 .acc-sort-btn{height:44px;border-radius:999px;background:var(--card);padding:0 16px;font-weight:600;font-size:13.5px;flex:none}
 .acc-sort-btn.on{background:var(--accent);color:#fff}
 .drag-handle{flex:none;width:40px;height:48px;margin:-6px -8px -6px 0;display:flex;align-items:center;justify-content:center;
@@ -723,7 +722,7 @@ function viewAccounts(){
    ?'<div class="drag-handle" aria-label="ドラッグして並べ替え" onpointerdown="accDragStart(event,\''+a.id+'\')">'
     +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
     +'<path d="M4 7h16M4 12h16M4 17h16"/></svg></div>'
-   :'<button class="acc-edit-btn" onclick="event.stopPropagation();openAccForm(\''+a.id+'\')">編集</button>')+
+   :"")+
   "</div>";
  }).join("");
  const sortBar=accSort.on?'<div class="sort-bar"><span class="nm">右の三本線をドラッグして並べ替え</span></div>':"";
