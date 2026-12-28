@@ -60,9 +60,9 @@ font-size:17px;font-weight:700;text-align:center;white-space:nowrap;pointer-even
 .cal .sel{background:#1c1c1e;border-radius:10px}
 .cal .dots{display:flex;justify-content:center;gap:3px;height:5px;margin-top:5px}
 .cal .dot{width:5px;height:5px;border-radius:50%;flex:none}
-.cal .dot-exp{background:var(--red)} .cal .dot-inc{background:var(--blue)} .cal .dot-oth{background:#8e8e93}
+.cal .dot-exp{background:var(--red)} .cal .dot-inc{background:var(--blue)} .cal .dot-oth{background:var(--green)}
 .badge{display:block;background:none;padding:0;font-size:8px;font-weight:500;letter-spacing:-.02em;line-height:1.5;white-space:nowrap;overflow:hidden}
-.b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--mut)}.b-plan{color:#8e8e93}
+.b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--green)}.b-plan{color:var(--green)}
 /* list */
 .sec{color:var(--mut);font-weight:700;margin:18px 2px 8px;font-size:15px}
 .rows{background:var(--card);border-radius:14px;overflow:hidden}
@@ -89,6 +89,9 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .day-head .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
 .day-head .dsum{color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .day-head .dtot{margin-left:auto;font-size:14.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+/* 支出・収入・振替が全部ある日は内訳を2段目に回して全部見せる */
+.day-head.many{flex-wrap:wrap;row-gap:2px}
+.day-head.many .dsum{order:6;flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip;font-size:10.5px;line-height:1.4}
 /* accounts */
 .big{text-align:center;font-size:34px;font-weight:700;margin-bottom:18px;line-height:1.25}
 .big-sub{text-align:center;color:var(--mut);margin-top:16px;font-size:13px}
@@ -627,9 +630,9 @@ function viewHome(){
    const parts=[];
    if(ds.exp)parts.push('支出 <span class="red">'+fmt(ds.exp)+"</span>");
    if(ds.inc)parts.push('収入 <span class="blue">'+fmt(ds.inc)+"</span>");
-   if(tra)parts.push("振替 "+fmt(tra));
+   if(tra)parts.push('振替 <span class="green">'+fmt(tra)+"</span>");
    const open=openDays.has(date);
-   h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
+   h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
     '<span class="dnum">'+d+'</span><span class="dwd">'+
     ["日","月","火","水","木","金","土"][wdi]+"</span>"+
     '<span class="dsum">'+parts.join("　")+"</span>"+
@@ -642,9 +645,9 @@ function viewHome(){
  const exp=dayTx.filter(t=>t.type==="expense"),inc=dayTx.filter(t=>t.type==="income"),tra=dayTx.filter(t=>t.type==="transfer"||t.excluded);
  if(s.exp||exp.length)h+='<div class="sec">支出：<span class="red">'+fmt(s.exp)+'</span></div><div class="rows">'+exp.map(txRow).join("")+"</div>";
  if(s.inc||inc.length)h+='<div class="sec">収入：<span class="blue">'+fmt(s.inc)+'</span></div><div class="rows">'+inc.map(txRow).join("")+"</div>";
- if(tra.length)h+='<div class="sec">振替：'+fmt(tra.reduce((a,t)=>a+t.amount,0))+'</div><div class="rows">'+tra.map(txRow).join("")+"</div>";
+ if(tra.length)h+='<div class="sec">振替：<span class="green">'+fmt(tra.reduce((a,t)=>a+t.amount,0))+'</span></div><div class="rows">'+tra.map(txRow).join("")+"</div>";
  const openPlans=dayPlans.filter(p=>!p.matchedTx);
- if(openPlans.length)h+='<div class="sec">固定収支（予定）</div><div class="rows">'+openPlans.map(planRow).join("")+"</div>";
+ if(openPlans.length)h+='<div class="sec">固定収支</div><div class="rows">'+openPlans.map(planRow).join("")+"</div>";
  const matched=dayPlans.filter(p=>p.matchedTx&&p.bigDiff);
  if(matched.length)h+='<div class="sec">固定収支（金額が予定と違います）</div><div class="rows">'+matched.map(planRow).join("")+"</div>";
  if(!dayTx.length&&!openPlans.length)h+='<div class="empty">この日の明細はありません</div>';
@@ -652,7 +655,7 @@ function viewHome(){
 }
 function txRow(t){
  const acc=accById(t.accountId);
- const amtCls=t.type==="income"?"blue":"";
+ const amtCls=t.type==="income"?"blue":(t.type==="transfer"||t.excluded)?"green":"";
  return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+txIcon(t)+'</div>'+
  '<div class="main"><div class="name">'+esc(txCategoryName(t))+(txCategoryName(t)==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
  '<div class="sub">'+esc(t.memo||"")+"</div></div>"+
@@ -769,14 +772,13 @@ function viewAccounts(){
    :"")+
   "</div>";
  }).join("");
- const sortBar=accSort.on?'<div class="sort-bar"><span class="nm">右の三本線をドラッグして並べ替え</span></div>':"";
  return '<div class="hd"><button class="acc-sort-btn'+(accSort.on?" on":"")+'" onclick="toggleAccSort()">'+(accSort.on?"完了":"並べ替え")+'</button>'+
  '<div class="ttl">アカウント</div>'+
  '<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
  '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
- '<div class="sec">アカウント一覧</div>'+sortBar+'<div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
+ '<div class="sec">アカウント一覧</div><div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
 window.openAccForm=id=>{
