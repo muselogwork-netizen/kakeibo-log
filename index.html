@@ -269,6 +269,17 @@ img,svg,table{max-width:100%}
 /* カテゴリ長押しドラッグ並べ替え */
 .cat-grid.mgr .cat-cell{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .cat-cell.cat-dragging{position:relative;z-index:6;background:var(--card2);box-shadow:0 10px 26px rgba(0,0,0,.65);cursor:grabbing}
+/* 固定収支の編集（毎日家計簿風カード行） */
+.fx-title{width:100%;background:none;border:0;outline:none;font-size:16px!important;padding:14px 0 12px;min-width:0}
+.fx-title::placeholder,.fx-amt::placeholder{color:var(--mut)}
+.fx-amt{margin-left:auto;min-width:0;flex:1;text-align:right;background:none;border:0;outline:none;font-size:16px!important}
+.fx-row-val{margin-left:auto;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fx-date-row{position:relative}
+.fx-date-row input[type="date"]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.fx-preview{color:var(--mut);font-size:13.5px;line-height:1.8;margin:2px 2px 14px;font-variant-numeric:tabular-nums}
+.fx-note{color:var(--orange);font-size:12.5px;margin:0 2px 12px}
+.acc-form-row.dis{opacity:.45;pointer-events:none}
+button.acc-form-row{width:100%;text-align:left}
 </style></head><body>
 <div id="app" class="wrap"></div>
 <div id="modal"></div><div id="toast"></div><div id="syncInd" class="sync-ind" aria-live="polite"></div>
@@ -449,18 +460,116 @@ function monthTx(ym){return data.transactions.filter(t=>ymOf(t.date)===ym)}
 function sums(txs){let inc=0,exp=0;for(const t of txs){if(!isCounted(t))continue;if(t.type==="income")inc+=t.amount;else exp+=t.amount}return{inc,exp,net:inc-exp}}
 
 /* ---------- fixed (planned) ---------- */
+/* 固定収支の項目: 既存 {id,name,amount,day(1-31|"end"),type,categoryName,accountName,
+   group:"monthly"|"none",date(単発),overrides:{ym:{amount,day,disabled}}}
+   追加項目（後方互換・無ければ従来通り）: icon, startDate, countEnabled, count,
+   endDate(null=しない), weekendShift:"none"|"before"|"after"（土日祝対応） */
+const pad2=n=>String(n).padStart(2,"0");
+const dateStr=(y,m,d)=>y+"-"+pad2(m)+"-"+pad2(d);
+const daysInMonth=(y,m)=>new Date(y,m,0).getDate();
+function addDaysStr(date,n){const[y,m,d]=date.split("-").map(Number);
+ const t=new Date(y,m-1,d+n);return dateStr(t.getFullYear(),t.getMonth()+1,t.getDate())}
+function shiftYM(ym,n){let[y,m]=ym.split("-").map(Number);m+=n;
+ while(m<1){m+=12;y--}while(m>12){m-=12;y++}return y+"-"+pad2(m)}
+/* 日本の祝日（主要なもの: 固定日・ハッピーマンデー・春分/秋分・振替休日・国民の休日） */
+const _holidayCache={};
+function jpHolidays(year){
+ if(_holidayCache[year])return _holidayCache[year];
+ const set=new Set();
+ const add=(m,d)=>set.add(dateStr(year,m,d));
+ const nthMon=(m,n)=>{const dow=new Date(year,m-1,1).getDay();
+  return 1+((8-dow)%7)+(n-1)*7};
+ add(1,1);add(1,nthMon(1,2));add(2,11);add(2,23);
+ add(3,Math.floor(20.8431+0.242194*(year-1980)-Math.floor((year-1980)/4))); // 春分の日
+ add(4,29);add(5,3);add(5,4);add(5,5);add(7,nthMon(7,3));add(8,11);
+ add(9,nthMon(9,3)); // 敬老の日
+ add(9,Math.floor(23.2488+0.242194*(year-1980)-Math.floor((year-1980)/4))); // 秋分の日
+ add(10,nthMon(10,2));add(11,3);add(11,23);
+ // 振替休日: 祝日が日曜なら翌平日（祝日でない日）
+ for(const h of[...set]){const[y,m,d]=h.split("-").map(Number);
+  if(new Date(y,m-1,d).getDay()===0){let t=addDaysStr(h,1);
+   while(set.has(t))t=addDaysStr(t,1);set.add(t)}}
+ // 国民の休日: 前後が祝日の平日
+ for(let m=1;m<=12;m++)for(let d=1;d<=daysInMonth(year,m);d++){
+  const t=dateStr(year,m,d),dow=new Date(year,m-1,d).getDay();
+  if(dow>0&&dow<6&&!set.has(t)&&set.has(addDaysStr(t,-1))&&set.has(addDaysStr(t,1)))set.add(t)}
+ return _holidayCache[year]=set;
+}
+function isJpHoliday(date){return jpHolidays(Number(date.slice(0,4))).has(date)}
+function isWeekendOrHoliday(date){const[y,m,d]=date.split("-").map(Number);
+ const dow=new Date(y,m-1,d).getDay();return dow===0||dow===6||isJpHoliday(date)}
+function applyWeekendShift(date,shift){
+ if(shift!=="before"&&shift!=="after")return date;
+ const step=shift==="before"?-1:1;let t=date,guard=0;
+ while(isWeekendOrHoliday(t)&&guard++<14)t=addDaysStr(t,step);
+ return t;
+}
+function fixedBaseDate(f,ym,ov){
+ const[y,m]=ym.split("-").map(Number),last=daysInMonth(y,m);
+ const day=(ov&&ov.day!=null)?ov.day:f.day;
+ const d=day==="end"?last:Math.min(Math.max(Number(day)||1,1),last);
+ return dateStr(y,m,d);
+}
+/* baseYM分の予定（無ければnull）。開始日・回数・終了日・土日祝対応・月ごと変更を反映 */
+function fixedOccurrence(f,baseYM){
+ const ov=(f.overrides||{})[baseYM]||{};
+ if(ov.disabled)return null;
+ let base;
+ if(f.group==="none"){
+  base=f.date||f.startDate; if(!base||ymOf(base)!==baseYM)return null;
+ }else{
+  base=fixedBaseDate(f,baseYM,ov);
+  if(f.startDate&&base<f.startDate)return null;
+  if(!f.countEnabled&&f.endDate&&base>f.endDate)return null;
+  if(f.countEnabled&&f.count){
+   if(!f.startDate)return null; // 回数は開始日から数える（保存時に開始日が入る）
+   let idx=0,ym=ymOf(f.startDate),guard=0;
+   while(ym<=baseYM&&guard++<1200){
+    const o=(f.overrides||{})[ym]||{};
+    if(!o.disabled&&fixedBaseDate(f,ym,o)>=f.startDate)idx++;
+    if(ym===baseYM)break;ym=shiftYM(ym,1);
+   }
+   if(idx<1||idx>Number(f.count))return null;
+  }
+ }
+ const date=applyWeekendShift(base,f.weekendShift);
+ return planOf(f,date,baseYM,ov);
+}
 function fixedForMonth(ym){
- const out=[];const[y,m]=ym.split("-").map(Number);const last=new Date(y,m,0).getDate();
- for(const f of data.fixed){
-  if(f.group==="none"){if(f.date&&ymOf(f.date)===ym)out.push(planOf(f,f.date,ym));continue}
-  const ov=(f.overrides||{})[ym]||{}; if(ov.disabled)continue;
-  const day=ov.day??f.day; const d=day==="end"?last:Math.min(day,last);
-  out.push(planOf(f,ym+"-"+String(d).padStart(2,"0"),ym,ov));
+ // 土日祝対応で前後の月にずれる分も拾う
+ const out=[];
+ for(const baseYM of[shiftYM(ym,-1),ym,shiftYM(ym,1)])
+  for(const f of data.fixed){
+   const p=fixedOccurrence(f,baseYM);
+   if(p&&ymOf(p.date)===ym)out.push(p);
+  }
+ return out.sort((a,b)=>a.date<b.date?-1:1);
+}
+/* 次回・次々回の予定日（今日以降）。フォームのプレビュー用 */
+function fixedNextDates(f,n){
+ const out=[],today=todayStr();
+ if(f.group==="none"){
+  const p=fixedOccurrence(f,ymOf(f.date||f.startDate||today));
+  if(p&&p.date>=today)out.push(p.date);
+  return out;
+ }
+ let ym=shiftYM(ymOf(today),-1),guard=0;
+ while(out.length<n&&guard++<240){
+  const p=fixedOccurrence(f,ym);
+  if(p&&p.date>=today)out.push(p.date);
+  // 終了日・回数を過ぎたら打ち切り
+  if(!f.countEnabled&&f.endDate&&ym>ymOf(f.endDate))break;
+  if(f.countEnabled&&f.count&&f.startDate&&ym>shiftYM(ymOf(f.startDate),Number(f.count)+1))break;
+  ym=shiftYM(ym,1);
  }
  return out;
 }
-function planOf(f,date,ym,ov){ov=ov||{};return{planId:f.id+"@"+ym,fixedId:f.id,date,type:f.type||"expense",
- amount:ov.amount??f.amount,categoryName:f.categoryName,accountName:f.accountName,memo:f.name,planned:true}}
+function planOf(f,date,ym,ov){ov=ov||{};return{planId:f.id+"@"+ym,fixedId:f.id,baseYM:ym,date,type:f.type||"expense",
+ amount:ov.amount??f.amount,categoryName:f.categoryName,accountName:f.accountName,memo:f.name,icon:f.icon||null,planned:true}}
+function fixedIcon(f){
+ if(f&&P[f.icon])return svgIcon(f.icon);
+ return catIcon(catByName(f?f.categoryName:null,f?f.type:null));
+}
 const FIXED_KEYS={"iCloud":["APPLE","ICLOUD"],"タイムズカーシェア":["タイムズ"],"UQモバイル":["UQ"],
  "Amazonプライム":["AMAZONプライム","プライム"],"エニタイムフィットネス":["エニタイム","ANYTIME"],
  "Claude":["CLAUDE","ANTHROPIC"],"Spotify":["SPOTIFY"],"Nintendo Online":["NINTENDO"],
@@ -688,7 +797,8 @@ function viewHome(){
   for(let d=1;d<=days;d++){
    const date=curYM+"-"+String(d).padStart(2,"0");
    const txs=data.transactions.filter(t=>t.date===date);
-   if(!txs.length)continue;
+   const dayOpenPlans=plans.filter(p=>p.date===date&&!p.matchedTx);
+   if(!txs.length&&!dayOpenPlans.length)continue;
    any=true;
    const ds=sums(txs),wdi=new Date(y,m-1,d).getDay();
    const tra=txs.filter(t=>t.type==="transfer"||t.excluded)
@@ -697,13 +807,14 @@ function viewHome(){
    if(ds.exp)parts.push('支出 <span class="red">'+fmt(ds.exp)+"</span>");
    if(ds.inc)parts.push('収入 <span class="blue">'+fmt(ds.inc)+"</span>");
    if(tra)parts.push('振替 <span class="green">'+fmt(tra)+"</span>");
+   if(dayOpenPlans.length)parts.push('固定 <span class="green">'+fmt(dayOpenPlans.reduce((a,p)=>a+p.amount,0))+"</span>");
    const open=openDays.has(date);
    h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
     '<span class="dnum">'+d+'</span><span class="dwd">'+
     ["日","月","火","水","木","金","土"][wdi]+"</span>"+
     '<span class="dsum">'+parts.join("　")+"</span>"+
     '<span class="dtot '+(ds.net<0?"red":ds.net>0?"blue":"mut")+'">'+fmt(ds.net)+'</span><span class="chev">›</span></div>'+
-    (open?txs.map(txRow).join(""):"")+"</div>";
+    (open?txs.map(txRow).join("")+dayOpenPlans.map(planRow).join(""):"")+"</div>";
   }
   if(!any)h+='<div class="rows"><div class="empty">明細がありません</div></div>';
   return h;
@@ -730,7 +841,7 @@ function txRow(t){
 }
 function planRow(p){
  const cat=catByName(p.categoryName,p.type);
- return  '<div class="row" onclick="openFixedForm(\''+p.fixedId+'\',\''+ymOf(p.date)+'\')"><div class="ic">'+catIcon(cat)+"</div>"+
+ return  '<div class="row" onclick="openFixedForm(\''+p.fixedId+'\',\''+(p.baseYM||ymOf(p.date))+'\')"><div class="ic">'+(P[p.icon]?svgIcon(p.icon):catIcon(cat))+"</div>"+
  '<div class="main"><div class="name">'+esc(p.memo)+'<span class="tag'+(p.overdue?" warn":"")+'">'+(p.overdue?"未着":"予定")+"</span></div>"+
  '<div class="sub">'+esc(p.categoryName)+"</div></div>"+
  '<div><div class="amt">'+fmt(p.amount)+'</div><div class="amt-sub">'+esc(p.accountName)+"</div></div></div>";
@@ -1206,16 +1317,32 @@ function viewSettings(){
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
 }
 function viewFixed(){
- const monthly=data.fixed.filter(f=>f.group==="monthly");
+ const monthly=data.fixed.filter(f=>f.group!=="none");
  const none=data.fixed.filter(f=>f.group==="none");
+ const fxSub=f=>{
+  const bits=[];
+  if(f.group==="none")bits.push(f.date||f.startDate||"");
+  else bits.push("毎月 ("+(f.day==="end"?"月末":f.day+"日")+")");
+  if(f.countEnabled&&f.count)bits.push(f.count+"回");
+  else if(f.endDate)bits.push("〜"+f.endDate);
+  if(f.weekendShift==="before")bits.push("土日祝は前倒し");
+  else if(f.weekendShift==="after")bits.push("土日祝は後ろ倒し");
+  bits.push(f.categoryName);
+  return bits.filter(Boolean).join(" | ");
+ };
  const fxRow=f=>'<div class="row" onclick="openFixedForm(\''+f.id+'\')"><div class="ic">'+
-  catIcon(catByName(f.categoryName,f.type))+'</div><div class="main"><div class="name">'+esc(f.name)+"</div>"+
-  '<div class="sub">'+(f.group==="monthly"?"毎月 ("+(f.day==="end"?"月末":f.day+"日")+")":esc(f.date||""))+" | "+esc(f.categoryName)+"</div></div>"+
-  '<div><div class="amt">'+fmt(f.amount)+'</div><div class="amt-sub">'+esc(f.accountName)+"</div></div></div>";
+  fixedIcon(f)+'</div><div class="main"><div class="name">'+esc(f.name)+"</div>"+
+  '<div class="sub">'+esc(fxSub(f))+"</div></div>"+
+  '<div><div class="amt'+(f.type==="income"?" blue":"")+'">'+fmt(f.amount)+'</div><div class="amt-sub">'+esc(f.accountName)+"</div></div></div>";
+ const secTotal=list=>{
+  const exp=list.filter(f=>f.type!=="income").reduce((s,f)=>s+f.amount,0);
+  const inc=list.filter(f=>f.type==="income").reduce((s,f)=>s+f.amount,0);
+  return "支出："+fmt(exp)+(inc?"　収入："+fmt(inc):"");
+ };
  return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><span style="width:44px"></span></div>'+
- '<div class="sec" style="font-size:14px">毎月 (支出：'+fmt(monthly.reduce((s,f)=>s+f.amount,0))+")</div>"+
+ '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
  '<div class="rows">'+(monthly.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
- '<div class="sec" style="font-size:14px">しない (支出：'+fmt(none.reduce((s,f)=>s+f.amount,0))+")</div>"+
+ '<div class="sec" style="font-size:14px">しない ('+secTotal(none)+")</div>"+
  '<div class="rows">'+(none.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<button class="btn btn-sub" onclick="openFixedForm()">＋ 固定収支を追加</button>';
 }
@@ -1385,45 +1512,277 @@ window.delTx=id=>{if(!confirm("この明細を削除しますか？"))return;
  data.transactions=data.transactions.filter(t=>t.id!==id);formState=null;save();closeModal();render()};
 
 /* ---------- fixed form ---------- */
+let fxForm=null; // {id,ym,type,name,amount,categoryName,accountName,icon,iconTouched,
+                 //  group,startDate,startTouched,countEnabled,count,endDate,weekendShift,disabledMonth}
 window.openFixedForm=(id,ym)=>{
  const f=id?data.fixed.find(x=>x.id===id):null;
+ if(id&&!f)return;
  const ov=f&&ym?(f.overrides||{})[ym]||{}:null;
- const catOpts=data.categories.expense.map(c=>'<option'+(f&&f.categoryName===c.name?" selected":"")+">"+esc(c.name)+"</option>").join("");
- const accOpts=data.accounts.map(a=>'<option'+(f&&f.accountName===a.name?" selected":"")+">"+esc(a.name)+"</option>").join("");
- $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
- "<h2>"+(f?"固定収支の編集":"固定収支の追加")+(ym?"（"+ym+"分）":"")+"</h2>"+
- '<div class="field"><label>名前</label><input id="fxName" value="'+esc(f?f.name:"")+'"></div>'+
- '<div class="field"><label>金額'+(ym?"（この月だけ変更）":"")+'</label><input id="fxAmt" type="number" inputmode="numeric" value="'+(ov&&ov.amount!=null?ov.amount:f?f.amount:"")+'"></div>'+
- '<div class="field"><label>周期</label><select id="fxGroup">'+
-  '<option value="monthly"'+(f&&f.group==="monthly"?" selected":"")+'>毎月</option>'+
-  '<option value="none"'+(f&&f.group==="none"?" selected":"")+'>しない（単発）</option></select></div>'+
- '<div class="field"><label>日（1〜31、月末は end）</label><input id="fxDay" value="'+(ov&&ov.day!=null?ov.day:f&&f.day!=null?f.day:"")+'"></div>'+
- '<div class="field"><label>単発の日付</label><input id="fxDate" type="date" value="'+(f?f.date||"":"")+'"></div>'+
- '<div class="field"><label>カテゴリ</label><select id="fxCat">'+catOpts+"</select></div>"+
- '<div class="field"><label>支払い元</label><select id="fxAcc">'+accOpts+"</select></div>"+
- (ym?'<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="fxOff" '+(ov&&ov.disabled?"checked":"")+"> この月は停止する</label>":"")+
- '<button class="btn" onclick="saveFixed(\''+(id||"")+'\',\''+(ym||"")+'\')">保存</button>'+
- (f&&!ym?'<button class="btn btn-danger" onclick="delFixed(\''+id+'\')">削除</button>':"")+
- '<button class="btn btn-sub" onclick="closeModal()">キャンセル</button></div></div>';
-};
-window.saveFixed=(id,ym)=>{
- const name=$("#fxName").value.trim(),amount=Math.abs(Number($("#fxAmt").value)||0);
- if(!name||!amount){toast("名前と金額を入力してね");return}
- let f=id?data.fixed.find(x=>x.id===id):null;
- if(!f){f={id:uid(),type:"expense",overrides:{}};data.fixed.push(f)}
- const dayRaw=$("#fxDay").value.trim();
- const day=dayRaw==="end"?"end":(Number(dayRaw)||1);
- if(ym){
-  f.overrides=f.overrides||{};
-  f.overrides[ym]={amount,day,disabled:$("#fxOff").checked};
+ const type=f?(f.type||"expense"):"expense";
+ const cats=data.categories[type];
+ const categoryName=f&&cats.some(c=>c.name===f.categoryName)?f.categoryName:(cats[0]?cats[0].name:"");
+ const cat=catByName(categoryName,type);
+ let startDate,startTouched=false;
+ if(ym&&f){ // この月だけ変更: その月の予定日を表示
+  startDate=fixedBaseDate(f,ym,ov);
+ }else if(f&&f.group==="none"){
+  startDate=f.date||f.startDate||todayStr();
+ }else if(f&&f.startDate){
+  startDate=f.startDate;
+ }else if(f){ // 既存データ（開始日なし）: 次回予定日を表示。変更しなければ開始日は付けない
+  const nxt=fixedNextDates({...f,countEnabled:false,endDate:null},1);
+  startDate=nxt[0]||todayStr();
  }else{
-  Object.assign(f,{name,amount,group:$("#fxGroup").value,day,
-   date:$("#fxDate").value||null,categoryName:$("#fxCat").value,accountName:$("#fxAcc").value});
+  startDate=todayStr();startTouched=true;
  }
- save();closeModal();render();toast("保存しました");
+ fxForm={id:id||null,ym:ym||null,type,
+  name:f?f.name:"",
+  amount:ov&&ov.amount!=null?ov.amount:(f?f.amount:""),
+  categoryName,
+  accountName:f&&accByName(f.accountName)?f.accountName:(data.accounts[0]?data.accounts[0].name:""),
+  icon:f&&P[f.icon]?f.icon:(cat?cat.icon:"tag"),iconTouched:!!(f&&P[f.icon]),
+  group:f?(f.group==="none"?"none":"monthly"):"monthly",
+  startDate,startTouched,
+  countEnabled:!!(f&&f.countEnabled),count:f&&f.count?f.count:"",
+  endDate:f&&f.endDate?f.endDate:null,
+  weekendShift:f&&f.weekendShift?f.weekendShift:"none",
+  disabledMonth:!!(ov&&ov.disabled),_catPicking:false};
+ renderFixedForm();
+};
+function readFxInputs(){
+ if(!fxForm)return;
+ const n=$("#fxName"),a=$("#fxAmt"),d=$("#fxStart"),c=$("#fxCount"),off=$("#fxOff");
+ if(n)fxForm.name=n.value;
+ if(a)fxForm.amount=a.value;
+ if(d&&d.value&&d.value!==fxForm.startDate){fxForm.startDate=d.value;fxForm.startTouched=true}
+ if(c)fxForm.count=c.value;
+ if(off)fxForm.disabledMonth=!!off.checked;
+}
+function fxPseudo(){
+ const f=fxForm;
+ const day=Number((f.startDate||todayStr()).slice(8,10))||1;
+ return{id:f.id||"fx_new",name:f.name,amount:Math.abs(Number(f.amount)||0),type:f.type,
+  categoryName:f.categoryName,accountName:f.accountName,icon:f.icon,group:f.group,
+  day,date:f.group==="none"?f.startDate:null,
+  startDate:f.startDate,countEnabled:f.countEnabled,count:Number(f.count)||null,
+  endDate:f.countEnabled?null:f.endDate,weekendShift:f.weekendShift,overrides:{}};
+}
+function renderFixedForm(){
+ const f=fxForm;if(!f)return;
+ const dis=f.ym?" dis":""; // 月ごと変更の時は金額・日付・停止以外は表示のみ
+ const cat=catByName(f.categoryName,f.type);
+ const acc=accByName(f.accountName);
+ const next=f.ym?[]:fixedNextDates(fxPseudo(),2);
+ const preview=f.ym?"":'<div class="fx-preview">繰り返し予定<br>'+
+  "次回："+(next[0]?fmtDateJP(next[0]):"なし")+"<br>"+
+  "次々回："+(next[1]?fmtDateJP(next[1]):"なし")+"</div>";
+ const shiftLabel={none:"変更しない",before:"前倒し",after:"後ろ倒し"}[f.weekendShift]||"変更しない";
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="entry-top"><button class="entry-x" onclick="fxForm=null;closeModal()" aria-label="閉じる">×</button>'+
+ '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
+  '<button class="'+(f.type===v?"on":"")+'" onclick="setFxType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<button class="entry-save-top" onclick="saveFixed()">保存</button></div>'+
+ (f.ym?'<p class="fx-note">'+esc(f.ym)+'分だけ変更します（金額・日付・停止）。全体を変える時は固定収支の一覧から開いてね。</p>':"")+
+ '<div class="acc-form-card">'+
+ '<input class="fx-title" id="fxName" type="text" placeholder="タイトル 例：家賃" value="'+esc(f.name)+'"'+(f.ym?" disabled":"")+'>'+
+ '<div class="acc-form-row"><span class="lb">金額</span>'+
+ '<input class="fx-amt" id="fxAmt" type="number" inputmode="numeric" placeholder="金額 例：80,000" value="'+esc(f.amount)+'"></div>'+
+ '<button class="acc-form-row'+dis+'" onclick="openFxCatPicker()"><span class="lb">カテゴリ</span>'+
+ '<span class="fx-row-val">'+esc(f.categoryName||"選択")+'</span><span class="chev">›</span></button>'+
+ '<button class="acc-form-row'+dis+'" onclick="openFxAccPicker()"><span class="lb">アカウント</span>'+
+ '<span class="fx-row-val">'+esc(acc?acc.name:(f.accountName||"選択"))+'</span><span class="chev">›</span></button>'+
+ '<button class="acc-form-row'+dis+'" onclick="openFxIconPicker()"><span class="lb">アイコン</span>'+
+ '<span class="acc-icon-cur">'+svgIcon(f.icon)+'</span><span class="chev">›</span></button>'+
+ "</div>"+
+ '<div class="acc-form-card">'+
+ '<button class="acc-form-row'+dis+'" onclick="openFxRepeatPicker()"><span class="lb">繰り返し</span>'+
+ '<span class="fx-row-val">'+(f.group==="none"?"しない":"毎月")+'</span><span class="chev">›</span></button>'+
+ (f.group!=="none"?
+  '<div class="acc-form-row'+dis+'"><span class="lb">回数指定</span>'+
+  '<label class="switch"><input type="checkbox" id="fxCountOn"'+(f.countEnabled?" checked":"")+
+  ' onchange="toggleFxCount(this.checked)"><span class="tr"></span></label></div>':"")+
+ '<div class="acc-form-row fx-date-row"><span class="lb">'+(f.group==="none"?"日付":"開始日")+'</span>'+
+ '<span class="fx-row-val">'+fmtDateJP(f.startDate)+'</span><span class="chev">›</span>'+
+ '<input id="fxStart" type="date" value="'+f.startDate+'" onchange="fxStartChanged(this.value)"></div>'+
+ (f.group!=="none"?(f.countEnabled?
+  '<div class="acc-form-row'+dis+'"><span class="lb">回数</span>'+
+  '<input class="fx-amt" id="fxCount" type="number" inputmode="numeric" placeholder="回数" value="'+esc(f.count)+'"></div>'
+  :
+  '<button class="acc-form-row'+dis+'" onclick="openFxEndPicker()"><span class="lb">終了日</span>'+
+  '<span class="fx-row-val">'+(f.endDate?fmtDateJP(f.endDate):"しない")+'</span><span class="chev">›</span></button>'):"")+
+ '<button class="acc-form-row'+dis+'" onclick="openFxShiftPicker()"><span class="lb">土日祝対応</span>'+
+ '<span class="fx-row-val">'+shiftLabel+'</span><span class="chev">›</span></button>'+
+ (f.ym?'<div class="acc-form-row"><span class="lb">この月は停止する</span>'+
+  '<label class="switch"><input type="checkbox" id="fxOff"'+(f.disabledMonth?" checked":"")+
+  '><span class="tr"></span></label></div>':"")+
+ "</div>"+
+ preview+
+ '<div id="fxErr" class="err"></div>'+
+ (f.id&&!f.ym?'<button class="btn btn-danger" onclick="delFixed(\''+f.id+'\')">削除</button>':"")+
+ "</div></div>";
+}
+window.setFxType=v=>{
+ if(!fxForm||fxForm.ym||fxForm.type===v)return;
+ readFxInputs();fxForm.type=v;
+ const cats=data.categories[v];
+ if(!cats.some(c=>c.name===fxForm.categoryName)){
+  fxForm.categoryName=cats[0]?cats[0].name:"";
+  if(!fxForm.iconTouched){const c=catByName(fxForm.categoryName,v);if(c)fxForm.icon=c.icon}
+ }
+ renderFixedForm();
+};
+window.toggleFxCount=on=>{
+ if(!fxForm)return;readFxInputs();fxForm.countEnabled=!!on;renderFixedForm();
+};
+window.fxStartChanged=v=>{
+ if(!fxForm||!v)return;readFxInputs();
+ fxForm.startDate=v;fxForm.startTouched=true;renderFixedForm();
+};
+/* カテゴリ選択（新規追加と同じグリッド） */
+window.openFxCatPicker=()=>{
+ if(!fxForm)return;readFxInputs();fxForm._catPicking=true;catMgr._open=false;
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="cat-top"><button class="cat-back" onclick="fxForm._catPicking=false;renderFixedForm()" aria-label="戻る">‹</button>'+
+ '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
+  '<button class="'+(fxForm.type===v?"on":"")+'" onclick="switchFxPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<span style="width:46px;flex:none"></span></div>'+
+ catGridHTML(fxForm.type,"pickFxCat",catByName(fxForm.categoryName,fxForm.type)?.id)+
+ "</div></div>";
+};
+window.switchFxPickerType=v=>{
+ if(!fxForm||fxForm.type===v)return;fxForm.type=v;
+ if(!data.categories[v].some(c=>c.name===fxForm.categoryName)){
+  fxForm.categoryName=data.categories[v][0]?data.categories[v][0].name:"";
+  if(!fxForm.iconTouched){const c=catByName(fxForm.categoryName,v);if(c)fxForm.icon=c.icon}
+ }
+ openFxCatPicker();
+};
+window.pickFxCat=id=>{
+ if(!fxForm)return;const c=catById(id);if(!c)return;
+ fxForm.categoryName=c.name;fxForm._catPicking=false;
+ if(!fxForm.iconTouched)fxForm.icon=c.icon;
+ renderFixedForm();
+};
+/* アカウント選択 */
+window.openFxAccPicker=()=>{
+ if(!fxForm)return;readFxInputs();
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">アカウント</div><span style="width:52px"></span></div>'+
+ '<div class="rows">'+data.accounts.map(a=>
+  '<div class="row" onclick="pickFxAcc(\''+a.id+'\')"><div class="ic">'+accIcon(a)+"</div>"+
+  '<div class="main"><div class="name">'+esc(a.name)+"</div></div>"+
+  (a.name===fxForm.accountName?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div>").join("")+"</div>"+
+ "</div></div>";
+};
+window.pickFxAcc=id=>{
+ if(!fxForm)return;const a=accById(id);if(!a)return;
+ fxForm.accountName=a.name;renderFixedForm();
+};
+/* アイコン選択（アカウント追加と同じ一覧を流用） */
+window.openFxIconPicker=()=>{
+ if(!fxForm)return;readFxInputs();
+ const groups=[];
+ for(const ic of iconRegistry()){
+  let g=groups.find(x=>x.name===ic.group);
+  if(!g){g={name:ic.group,items:[]};groups.push(g)}
+  g.items.push(ic);
+ }
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">アイコン</div><span style="width:52px"></span></div>'+
+ groups.map(g=>'<div class="icon-sec">'+esc(g.name)+'</div><div class="icon-grid">'+
+  g.items.map(ic=>'<div class="icon-cell'+(fxForm.icon===ic.key?" on":"")+'" data-icon="'+ic.key+'" onclick="pickFxIcon(\''+ic.key+'\')">'+
+   '<span class="ic">'+svgIcon(ic.key)+'</span><span class="nm">'+esc(ic.label)+"</span></div>").join("")+
+  "</div>").join("")+
+ '<p class="acc-form-note" style="margin-top:16px">欲しいアイコンがなければMuseに言ってね。生成してここに追加できるよ。</p>'+
+ "</div></div>";
+};
+window.pickFxIcon=key=>{
+ if(!fxForm||!P[key])return;
+ fxForm.icon=key;fxForm.iconTouched=true;renderFixedForm();
+};
+/* 繰り返し・土日祝対応・終了日の選択 */
+function fxListPicker(title,items){
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">'+esc(title)+'</div><span style="width:52px"></span></div>'+
+ '<div class="rows">'+items.map(([label,onclick,cur])=>
+  '<div class="link-row" onclick="'+onclick+'"><span>'+esc(label)+"</span>"+
+  (cur?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div>").join("")+"</div>"+
+ "</div></div>";
+}
+window.openFxRepeatPicker=()=>{
+ if(!fxForm)return;readFxInputs();
+ fxListPicker("繰り返し",[
+  ["毎月","pickFxRepeat('monthly')",fxForm.group==="monthly"],
+  ["しない","pickFxRepeat('none')",fxForm.group==="none"],
+ ]);
+};
+window.pickFxRepeat=v=>{if(!fxForm)return;fxForm.group=v;renderFixedForm()};
+window.openFxShiftPicker=()=>{
+ if(!fxForm)return;readFxInputs();
+ fxListPicker("土日祝対応",[
+  ["変更しない","pickFxShift('none')",fxForm.weekendShift==="none"],
+  ["前倒し","pickFxShift('before')",fxForm.weekendShift==="before"],
+  ["後ろ倒し","pickFxShift('after')",fxForm.weekendShift==="after"],
+ ]);
+};
+window.pickFxShift=v=>{if(!fxForm)return;fxForm.weekendShift=v;renderFixedForm()};
+window.openFxEndPicker=()=>{
+ if(!fxForm)return;readFxInputs();
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">終了日</div><span style="width:52px"></span></div>'+
+ '<div class="rows"><div class="link-row" onclick="pickFxEnd(null)"><span>しない</span>'+
+ (!fxForm.endDate?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div></div>"+
+ '<div class="acc-form-card" style="margin-top:14px">'+
+ '<div class="acc-form-row fx-date-row"><span class="lb">終了日を選ぶ</span>'+
+ '<span class="fx-row-val">'+(fxForm.endDate?fmtDateJP(fxForm.endDate):"")+'</span><span class="chev">›</span>'+
+ '<input type="date" value="'+(fxForm.endDate||fxForm.startDate)+'" onchange="pickFxEnd(this.value)"></div>'+
+ "</div></div></div>";
+};
+window.pickFxEnd=v=>{
+ if(!fxForm)return;fxForm.endDate=v||null;renderFixedForm();
+};
+window.saveFixed=()=>{
+ if(!fxForm)return;readFxInputs();
+ const f=fxForm;
+ const name=(f.name||"").trim(),amount=Math.abs(Number(f.amount)||0);
+ const err=$("#fxErr");
+ const fail=msg=>{if(err)err.textContent=msg;else toast(msg)};
+ if(!name||!amount){fail("タイトルと金額を入力してね。");return}
+ if(!f.categoryName){fail("カテゴリを選んでね。");return}
+ if(!f.accountName){fail("アカウントを選んでね。");return}
+ if(!f.startDate){fail("開始日を選んでね。");return}
+ if(f.group!=="none"&&f.countEnabled&&!(Number(f.count)>=1)){fail("回数を入力してね。");return}
+ if(f.group!=="none"&&!f.countEnabled&&f.endDate&&f.endDate<f.startDate){
+  fail("終了日が開始日より前だよ。");return}
+ let fx=f.id?data.fixed.find(x=>x.id===f.id):null;
+ if(f.id&&!fx)return;
+ if(f.ym&&fx){ // この月だけ変更（金額・日付・停止）
+  fx.overrides=fx.overrides||{};
+  fx.overrides[f.ym]={amount,day:Number(f.startDate.slice(8,10))||1,disabled:!!f.disabledMonth};
+  fxForm=null;save();closeModal();render();toast("保存しました");return;
+ }
+ if(!fx){fx={id:uid(),overrides:{}};data.fixed.push(fx)}
+ const isNew=!f.id;
+ // 既存データで開始日を触っていない場合は開始日を付けず、従来の毎月表示を保つ。
+ // ただし回数指定の時は開始日から数えるため、表示していた次回日を開始日にする。
+ const keepNoStart=!isNew&&!fx.startDate&&!f.startTouched&&!f.countEnabled&&f.group!=="none";
+ Object.assign(fx,{name,amount,type:f.type,categoryName:f.categoryName,
+  accountName:f.accountName,icon:P[f.icon]?f.icon:"tag",group:f.group,
+  date:f.group==="none"?f.startDate:null,
+  day:(f.startTouched||isNew||f.countEnabled)?(Number(f.startDate.slice(8,10))||1):(fx.day!=null?fx.day:(Number(f.startDate.slice(8,10))||1)),
+  startDate:keepNoStart?null:f.startDate,
+  countEnabled:f.group!=="none"&&!!f.countEnabled,
+  count:f.group!=="none"&&f.countEnabled?Number(f.count):null,
+  endDate:f.group!=="none"&&!f.countEnabled?(f.endDate||null):null,
+  weekendShift:f.weekendShift||"none"});
+ fxForm=null;save();closeModal();render();toast("保存しました");
 };
 window.delFixed=id=>{if(!confirm("この固定収支を削除しますか？"))return;
- data.fixed=data.fixed.filter(f=>f.id!==id);save();closeModal();render()};
+ data.fixed=data.fixed.filter(f=>f.id!==id);fxForm=null;save();closeModal();render()};
 
 /* ---------- category manager ---------- */
 let catMgr={kind:"expense"};
@@ -1564,6 +1923,7 @@ window.addCatPrompt=kind=>{
  if(data.categories[kind].some(c=>c.name===name)){toast("同じ名前のカテゴリがあるよ");return}
  const c={id:uid(),name,icon:CAT_ICON_BY_NAME[name]||"tag"};
  data.categories[kind].push(c);save();
+ if(fxForm&&fxForm._catPicking){pickFxCat(c.id);toast("追加しました");return}
  if(!catMgr._open&&formState){pickCat(c.id);toast("追加しました");return}
  catMgr.kind=kind;renderCatManager();toast("追加しました");
 };
