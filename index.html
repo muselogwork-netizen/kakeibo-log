@@ -36,14 +36,16 @@ input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .cal-head button{color:var(--mut);font-size:19px;font-weight:300;padding:2px 10px}
 .dow,.cal{display:grid;grid-template-columns:repeat(7,1fr)}
 .dow div{text-align:center;color:var(--mut);font-size:10px;font-weight:500;letter-spacing:.18em;padding:3px 0 5px;border-bottom:1px solid var(--line)}
+.dow .sat{color:var(--blue)} .dow .sun{color:var(--red)}
 .cal div{min-height:52px;padding:5px 1px 3px;text-align:center;border-bottom:1px solid #1c1c1e;position:relative;cursor:pointer}
 .cal .d{font-size:12.5px;font-weight:400;line-height:1.25;font-variant-numeric:tabular-nums}
 .cal .other .d{color:#48484a}
-.cal .sat .d{color:var(--green)} .cal .sun .d{color:var(--red)}
+.cal .sat .d{color:var(--blue)} .cal .sun .d{color:var(--red)}
 .cal .today .d{background:var(--orange);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}
 .cal .sel{background:#1c1c1e;border-radius:10px}
-.cal .amt{font-size:8px;line-height:1.5;display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
-.cal .dot{width:4px;height:4px;border-radius:50%;background:var(--mut);margin:2px auto 0}
+.cal .dots{display:flex;justify-content:center;gap:3px;height:5px;margin-top:5px}
+.cal .dot{width:5px;height:5px;border-radius:50%;flex:none}
+.cal .dot-exp{background:var(--red)} .cal .dot-inc{background:var(--blue)} .cal .dot-oth{background:#8e8e93}
 .badge{display:block;background:none;padding:0;font-size:8px;font-weight:500;letter-spacing:-.02em;line-height:1.5;white-space:nowrap;overflow:hidden}
 .b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--mut)}.b-plan{color:#8e8e93}
 /* list */
@@ -70,7 +72,7 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .day-card.open .day-head .chev{transform:rotate(90deg)}
 .day-head .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .day-head .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
-.day-head .dwd.sat{color:var(--green)} .day-head .dwd.sun{color:var(--red)}
+.day-head .dwd.sat{color:var(--blue)} .day-head .dwd.sun{color:var(--red)}
 .day-head .dsum{color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .day-head .dtot{margin-left:auto;font-size:14.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 /* accounts */
@@ -449,14 +451,14 @@ window.moveMonth=(which,d)=>{
 };
 
 /* ---------- home ---------- */
-function dayBadges(date,plans){
- const txs=data.transactions.filter(t=>t.date===date&&isCounted(t));
- const s=sums(txs);let h="";
- if(s.exp)h+='<span class="badge b-exp">'+fmt(s.exp)+"</span>";
- if(s.inc)h+='<span class="badge b-inc">'+fmt(s.inc)+"</span>";
- for(const p of plans.filter(p=>p.date===date&&!p.matchedTx))
-  h+='<span class="badge b-plan">'+fmt(p.amount)+"</span>";
- return h;
+function dayDots(date,plans){
+ const txs=data.transactions.filter(t=>t.date===date);
+ let h="";
+ if(txs.some(t=>isCounted(t)&&t.type==="expense"))h+='<span class="dot dot-exp"></span>';
+ if(txs.some(t=>isCounted(t)&&t.type==="income"))h+='<span class="dot dot-inc"></span>';
+ if(txs.some(t=>!isCounted(t))||plans.some(p=>p.date===date&&!p.matchedTx))
+  h+='<span class="dot dot-oth"></span>';
+ return '<span class="dots">'+h+"</span>";
 }
 function viewHome(){
  const[y,m]=curYM.split("-").map(Number);
@@ -464,14 +466,14 @@ function viewHome(){
  const plans=plansWithStatus(curYM);
  let cal="";
  if(homeMode==="cal"){
-  cal='<div class="dow">'+["日","月","火","水","木","金","土"].map(d=>"<div>"+d+"</div>").join("")+"</div><div class='cal'>";
+  cal='<div class="dow">'+["日","月","火","水","木","金","土"].map((d,i)=>'<div class="'+(i===0?"sun":i===6?"sat":"")+'">'+d+"</div>").join("")+"</div><div class='cal'>";
   for(let i=0;i<startDow;i++){const d=new Date(y,m-1,i-startDow+1);
-   cal+='<div class="other"><span class="d">'+d.getDate()+"</span></div>"}
+   cal+='<div class="other"><span class="d">'+d.getDate()+'</span><span class="dots"></span></div>'}
   for(let d=1;d<=days;d++){
    const date=curYM+"-"+String(d).padStart(2,"0"),dow=new Date(y,m-1,d).getDay();
    cal+='<div class="'+(dow===0?"sun":dow===6?"sat":"")+(date===todayStr()?" today":"")+(date===selDate?" sel":"")+
     '" onclick="selDate=\''+date+'\';render()"><span class="d">'+(date===todayStr()?"今日":d)+"</span>"+
-    '<span class="amt">'+dayBadges(date,plans)+"</span></div>";
+    dayDots(date,plans)+"</div>";
   }
   cal+="</div>";
  }
