@@ -176,6 +176,10 @@ img,svg,table{max-width:100%}
 .accd-top{display:flex;align-items:center;gap:10px;margin:6px 0 18px}
 .accd-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .accd-back{width:46px;height:46px;border-radius:50%;background:var(--card);font-size:22px;flex:none;line-height:1}
+.row.sel{box-shadow:inset 0 0 0 2px var(--accent)}
+.acc-edit-btn{flex:none;height:32px;border-radius:999px;background:var(--card2);padding:0 14px;font-size:13px;font-weight:600}
+.acc-sort-btn{height:44px;border-radius:999px;background:var(--card);padding:0 16px;font-weight:600;font-size:13.5px;flex:none}
+.acc-sort-btn.on{background:var(--accent);color:#fff}
 .accd-edit{height:46px;border-radius:999px;background:var(--card);padding:0 20px;font-weight:600;font-size:14px;flex:none}
 .accd-bal{text-align:center;font-size:38px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
 .accd-bal-lb{text-align:center;color:var(--mut);font-size:13px;margin:2px 0 20px}
@@ -303,7 +307,7 @@ function defaultData(){return{
   {id:"acc_paypaycard",name:"PayPayカード",icon:"card",excludeAsset:false,liability:true,meNames:["PayPayカード"],initialBalance:0,meBalance:null},
   {id:"acc_rakutencard",name:"楽天カード",icon:"card",excludeAsset:false,liability:true,meNames:["楽天カード"],initialBalance:0,meBalance:null},
  ],
- transactions:[], fixed:defaultFixed(), descMap:{}, catMap:{}, lastSync:null, seeded:false
+ transactions:[], fixed:defaultFixed(), descMap:{}, catMap:{}, lastSync:null, seeded:false, deletedAccounts:[]
 }}
 function fx(name,amount,day,cat,acc){return{id:"fx_"+name,name,amount,day,type:"expense",categoryName:cat,accountName:acc,group:"monthly",overrides:{}}}
 function defaultFixed(){return[
@@ -331,8 +335,20 @@ const catById=id=>[...data.categories.expense,...data.categories.income].find(c=
 const catByName=(name,type)=>data.categories[type==="income"?"income":"expense"].find(c=>c.name===name);
 const accById=id=>data.accounts.find(a=>a.id===id);
 const accByName=n=>data.accounts.find(a=>a.name===n||(a.meNames||[]).includes(n));
+function deletedAccNames(){const out=new Set();
+ for(const d of data.deletedAccounts||[]){if(!d)continue;
+  if(typeof d==="string")out.add(d);else{out.add(d.name);for(const n of d.meNames||[])out.add(n)}}
+ return out}
+const isDeletedAccount=name=>deletedAccNames().has(name);
+function rememberDeletedAccount(a){if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
+ data.deletedAccounts=data.deletedAccounts.filter(d=>(typeof d==="string"?d:d&&d.name)!==a.name);
+ data.deletedAccounts.push({name:a.name,meNames:[...(a.meNames||[])]})}
+function forgetDeletedAccount(name){if(!Array.isArray(data.deletedAccounts))return;
+ data.deletedAccounts=data.deletedAccounts.filter(d=>typeof d==="string"?d!==name:
+  d&&d.name!==name&&!(d.meNames||[]).includes(name))}
 function ensureAccount(name){
  let a=accByName(name); if(a)return a;
+ if(isDeletedAccount(name))return null; // 削除済みアカウントは同期で復活させない
  a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,meNames:[name],initialBalance:0,meBalance:null};
  data.accounts.push(a); return a;
 }
@@ -398,11 +414,11 @@ function mergeSync(sync){
   if(ex){
    if(!ex.edited){ // 手で直したものは上書きしない
     ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
-    if(cat)ex.categoryId=cat.id; ex.accountId=acc.id; ex.memo=s.memo; updated++;
+    if(cat)ex.categoryId=cat.id; if(acc)ex.accountId=acc.id; ex.accountName=s.accountName; ex.memo=s.memo; updated++;
    }
   }else{
    data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:s.type,amount:s.amount,
-    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc.id,memo:s.memo,
+    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:s.accountName,memo:s.memo,
     source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:s.excluded,edited:false});
    added++;
   }
@@ -410,6 +426,7 @@ function mergeSync(sync){
  // 同名口座の複数残高(証券等)はpayload内で合算してから上書き（再マージで累積しない）
  const balSum=new Map();
  for(const b of sync.balances||[]){
+  if(isDeletedAccount(b.name))continue;
   const a=accByName(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
@@ -450,6 +467,8 @@ async function loadData(){
  }
  if(!loaded){try{loaded=JSON.parse(localStorage.getItem("kakeibo_data"))}catch(e){}}
  if(loaded&&loaded.version)data=Object.assign(defaultData(),loaded);
+ if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
+ data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
  migrateCatIcons();migrateAccIcons();
  try{
   const sync=await pullSync();
@@ -589,7 +608,7 @@ function txRow(t){
  '<div class="main"><div class="name">'+esc(txCategoryName(t))+(txCategoryName(t)==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
  '<div class="sub">'+esc(t.memo||"")+"</div></div>"+
  '<div><div class="amt '+amtCls+'">'+(t.type==="income"?"+":"")+fmt(t.amount)+'</div>'+
- '<div class="amt-sub">'+esc(acc?acc.name:"")+"</div></div></div>";
+ '<div class="amt-sub">'+esc(acc?acc.name:(t.accountName||""))+"</div></div></div>";
 }
 function planRow(p){
  const cat=catByName(p.categoryName,p.type);
@@ -622,22 +641,42 @@ function accBalance(a){
  const all=data.transactions.reduce((s,t)=>s+txAccDelta(t,a),0);
  return (a.initialBalance||0)+all;
 }
+let accSort={on:false,selId:null};
+window.toggleAccSort=()=>{accSort.on=!accSort.on;accSort.selId=null;render()};
+window.accRowTap=id=>{
+ if(accSort.on){accSort.selId=accSort.selId===id?null:id;render();return}
+ openAccDetail(id);
+};
+window.moveSelAcc=d=>{
+ const i=data.accounts.findIndex(a=>a.id===accSort.selId),j=i+d;
+ if(i<0||j<0||j>=data.accounts.length)return;
+ [data.accounts[i],data.accounts[j]]=[data.accounts[j],data.accounts[i]];
+ save();render();
+};
 function viewAccounts(){
  let assets=0,liab=0;
  const rows=data.accounts.map(a=>{
   const bal=accBalance(a);
   if(!a.excludeAsset){if(bal>=0)assets+=bal;else liab+=-bal}
-  return '<div class="row" onclick="openAccDetail(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
+  return '<div class="row'+(accSort.on&&accSort.selId===a.id?" sel":"")+'" onclick="accRowTap(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div>"+
-  '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div></div>";
+  '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
+  (accSort.on?"":'<button class="acc-edit-btn" onclick="event.stopPropagation();openAccForm(\''+a.id+'\')">編集</button>')+
+  "</div>";
  }).join("");
- return '<div class="hd"><span style="width:44px"></span><div class="ttl">アカウント</div>'+
+ const sel=data.accounts.find(a=>a.id===accSort.selId);
+ const idx=sel?data.accounts.indexOf(sel):-1;
+ const sortBar=accSort.on?'<div class="sort-bar"><span class="nm">'+(sel?esc(sel.name):"動かすアカウントをタップ")+"</span>"+
+  '<button onclick="moveSelAcc(-1)"'+(!sel||idx<=0?" disabled":"")+' aria-label="前へ">◀</button>'+
+  '<button onclick="moveSelAcc(1)"'+(!sel||idx>=data.accounts.length-1?" disabled":"")+' aria-label="後へ">▶</button></div>':"";
+ return '<div class="hd"><button class="acc-sort-btn'+(accSort.on?" on":"")+'" onclick="toggleAccSort()">'+(accSort.on?"完了":"並べ替え")+'</button>'+
+ '<div class="ttl">アカウント</div>'+
  '<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
  '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
- '<div class="sec">アカウント一覧</div><div class="rows">'+rows+"</div>"+
+ '<div class="sec">アカウント一覧</div>'+sortBar+'<div class="rows">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期: '+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
 window.openAccForm=id=>{
@@ -654,14 +693,24 @@ window.openAccForm=id=>{
 };
 window.saveAcc=id=>{
  const name=$("#accName").value.trim();if(!name)return;
- const a=id?accById(id):{id:uid(),meNames:[],meBalance:null};
+ if(!id&&accByName(name)){toast("同じ名前のアカウントがあるよ");return}
+ const a=id?accById(id):{id:uid(),meNames:[name],meBalance:null};
+ if(!a)return;
  a.name=name;a.icon=accIconKeyByName(name);
  a.initialBalance=Number($("#accInit").value)||0;a.excludeAsset=$("#accEx").checked;
  if(!id)data.accounts.push(a);
- save();closeModal();render();
+ forgetDeletedAccount(name); // 手動で作り直したら削除済みリストから外す
+ save();closeModal();render();toast("保存しました");
 };
-window.delAcc=id=>{if(!confirm("このアカウントを削除しますか？明細は残ります。"))return;
- data.accounts=data.accounts.filter(a=>a.id!==id);save();closeModal();view="accounts";render()};
+window.delAcc=id=>{
+ const a=accById(id);if(!a)return;
+ if(!confirm("「"+a.name+"」を削除しますか？明細は残りますが、アカウント一覧からは消えます。"))return;
+ rememberDeletedAccount(a); // 同期で復活しないよう削除済みとして記録
+ data.accounts=data.accounts.filter(x=>x.id!==id);
+ if(accDetailId===id)accDetailId=null;
+ if(accSort.selId===id)accSort.selId=null;
+ save();closeModal();view="accounts";render();toast("削除しました");
+};
 
 
 /* ---------- account detail ---------- */
