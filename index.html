@@ -719,8 +719,6 @@ function renderTxForm(){
   rows+='<button class="entry-row" onclick="openAccPicker(\'from\')"><span class="ic">'+accIcon(acc)+'</span><span class="lb">アカウント</span>'+
    '<span class="val">'+esc(acc?acc.name:"選択")+'</span><span class="chev">›</span></button>';
  }
- rows+='<div class="entry-row"><span class="ic">'+svgIcon("person")+'</span><span class="lb">対象者</span>'+
-  '<span class="val">なおき</span><span class="chev">›</span></div>';
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="entry-top"><button class="entry-x" onclick="closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"],["transfer","振替"]].map(([v,l])=>
