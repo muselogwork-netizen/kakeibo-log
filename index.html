@@ -174,6 +174,37 @@ img,svg,table{max-width:100%}
 .sort-bar button{width:40px;height:36px;border-radius:999px;background:var(--card2);font-size:16px;flex:none}
 .sort-bar button:disabled{opacity:.35}
 
+
+/* account detail / month detail */
+.accd-top{display:flex;align-items:center;gap:10px;margin:6px 0 18px}
+.accd-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.accd-back{width:46px;height:46px;border-radius:50%;background:var(--card);font-size:22px;flex:none;line-height:1}
+.accd-edit{height:46px;border-radius:999px;background:var(--card);padding:0 20px;font-weight:600;font-size:14px;flex:none}
+.accd-bal{text-align:center;font-size:38px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
+.accd-bal-lb{text-align:center;color:var(--mut);font-size:13px;margin:2px 0 20px}
+.accd-sum3{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 0;margin-bottom:8px}
+.accd-sum3 .v{font-size:19px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}
+.accd-sum3 .l{color:var(--mut);font-size:13px;margin-top:3px}
+.accd-period{color:var(--mut);font-weight:600;font-size:15px;margin:20px 2px 8px}
+.accd-prow{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;cursor:pointer}
+.accd-prow .left{font-size:15px;line-height:1.65;font-variant-numeric:tabular-nums}
+.accd-prow .left .lb{color:var(--mut)}
+.accd-prow .right{margin-left:auto;font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.accd-prow .right .lb{color:var(--mut)}
+.accd-prow .chev{color:var(--mut)}
+.accd-bottom{position:fixed;left:0;right:0;bottom:0;z-index:30;width:100%;max-width:480px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:rgba(0,0,0,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+.accd-bottom .plus{width:56px;height:56px;border-radius:50%;background:var(--card);font-size:26px;flex:none}
+.accd-bottom .seg{flex:1;min-width:0}
+.accd-bottom .seg button.on{color:#fff}
+.accd-bottom .charge{height:56px;border-radius:999px;background:var(--card);padding:0 24px;font-weight:600;font-size:15px;flex:none}
+.accd-pad{height:92px}
+.accm-tools{display:flex;background:var(--card);border-radius:999px;padding:4px;flex:none}
+.accm-tools button{width:48px;height:38px;display:flex;align-items:center;justify-content:center;font-size:20px}
+.accm-tools .ic{display:flex}.accm-tools svg{width:22px;height:22px}
+.accm-day{margin:22px 2px 8px}
+.accm-day .d{font-size:16px;font-weight:700}
+.accm-day .s{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
+.amt-badge{background:rgba(48,209,88,.22);color:var(--green);border-radius:8px;padding:1px 8px}
 </style></head><body>
 <div id="app" class="wrap"></div>
 <div id="modal"></div><div id="toast"></div>
@@ -295,6 +326,7 @@ const openDays=new Set();
 window.toggleDay=d=>{openDays.has(d)?openDays.delete(d):openDays.add(d);render()};
 let curYM=ymOf(todayStr()), selDate=todayStr(), anaMode="month", anaYM=ymOf(todayStr()), anaKind="expense";
 let authMode="login";
+let accDetailId=null,accDetailMode="month",accMonthYM=ymOf(todayStr()),accMonthFilter="both";
 
 /* ---------- helpers ---------- */
 const catById=id=>[...data.categories.expense,...data.categories.income].find(c=>c.id===id);
@@ -463,6 +495,9 @@ function render(){
  else if(view==="accounts")html=viewAccounts();
  else if(view==="analysis")html=viewAnalysis();
  else if(view==="settings")html=viewSettings();
+ else if(view==="accDetail")html=viewAccDetail();
+ else if(view==="accMonth")html=viewAccMonth();
+ if(view==="accDetail"||view==="accMonth"){$("#app").innerHTML=html;return}
  html+='<nav class="nav">'+NAV.map(([v,ic,lb])=>
   '<button class="'+(view===v?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
  $("#app").innerHTML=html;
@@ -594,7 +629,7 @@ function viewAccounts(){
  const rows=data.accounts.map(a=>{
   const bal=accBalance(a);
   if(!a.excludeAsset){if(bal>=0)assets+=bal;else liab+=-bal}
-  return '<div class="row" onclick="openAccForm(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
+  return '<div class="row" onclick="openAccDetail(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div>"+
   '<div class="amt '+(bal<0?"red":"green")+'">'+fmt(bal)+"</div></div>";
@@ -628,7 +663,170 @@ window.saveAcc=id=>{
  save();closeModal();render();
 };
 window.delAcc=id=>{if(!confirm("このアカウントを削除しますか？明細は残ります。"))return;
- data.accounts=data.accounts.filter(a=>a.id!==id);save();closeModal();render()};
+ data.accounts=data.accounts.filter(a=>a.id!==id);save();closeModal();view="accounts";render()};
+
+
+/* ---------- account detail ---------- */
+function accTxList(a){return data.transactions.filter(t=>t.accountId===a.id||t.toAccountId===a.id)}
+function accDeltaParts(t,a){
+ const d=txAccDelta(t,a);
+ if(isCounted(t)&&t.accountId===a.id)return{shuushi:d,transfer:0};
+ return{shuushi:0,transfer:d};
+}
+function accTotals(a,txs){
+ let shuushi=0,transfer=0;
+ for(const t of txs){const p=accDeltaParts(t,a);shuushi+=p.shuushi;transfer+=p.transfer}
+ return{shuushi,transfer,total:shuushi+transfer};
+}
+function accInitial(a){return accBalance(a)-accTotals(a,accTxList(a)).total}
+function accBalanceAt(a,upto){ // upto: "YYYY-MM" or "YYYY" の末時点
+ return accInitial(a)+accTxList(a).filter(t=>t.date.slice(0,upto.length)<=upto)
+  .reduce((s,t)=>s+txAccDelta(t,a),0);
+}
+const signCls=n=>n<0?"red":"green";
+window.openAccDetail=id=>{accDetailId=id;accDetailMode="month";view="accDetail";render();window.scrollTo(0,0)};
+window.backToAccounts=()=>{view="accounts";render();window.scrollTo(0,0)};
+window.setAccDetailMode=m=>{accDetailMode=m;render()};
+window.openAccMonth=ym=>{accMonthYM=ym;accMonthFilter="both";view="accMonth";render();window.scrollTo(0,0)};
+window.accNewTx=()=>{
+ const date=view==="accMonth"?(accMonthYM===ymOf(todayStr())?todayStr():accMonthYM+"-01"):todayStr();
+ openTxForm(null,{accId:accDetailId,date});
+};
+window.accCharge=()=>{
+ const other=data.accounts.find(x=>x.id!==accDetailId);
+ openTxForm(null,{type:"transfer",accId:other?other.id:accDetailId,toAccId:accDetailId});
+};
+function accPeriods(a,mode){
+ const txs=accTxList(a),len=mode==="month"?7:4;
+ const cur=todayStr().slice(0,len);
+ let keys=txs.map(t=>t.date.slice(0,len));
+ keys.push(cur);
+ let max=keys.reduce((x,y)=>x>y?x:y),min=keys.reduce((x,y)=>x<y?x:y);
+ const out=[];let k=max,guard=0;
+ while(k>=min&&guard++<240){
+  out.push(k);
+  if(mode==="month"){let[y,m]=k.split("-").map(Number);m--;if(m<1){m=12;y--}k=y+"-"+String(m).padStart(2,"0")}
+  else k=String(Number(k)-1);
+ }
+ return out;
+}
+function viewAccDetail(){
+ const a=accById(accDetailId);
+ if(!a){view="accounts";return viewAccounts()}
+ const bal=accBalance(a),tot=accTotals(a,accTxList(a)),init=accInitial(a);
+ const mode=accDetailMode;
+ let h='<div class="accd-top"><button class="accd-back" onclick="backToAccounts()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">'+esc(a.name)+'</div>'+
+ '<button class="accd-edit" onclick="openAccForm(\''+a.id+'\')">編集</button></div>'+
+ '<div class="accd-bal '+signCls(bal)+'">'+fmt(bal)+'</div><div class="accd-bal-lb">残高</div>'+
+ '<div class="accd-sum3">'+
+  '<div><div class="v '+signCls(init)+'">'+fmt(init)+'</div><div class="l">初期残高</div></div>'+
+  '<div><div class="v '+signCls(tot.shuushi)+'">'+fmt(tot.shuushi)+'</div><div class="l">収支</div></div>'+
+  '<div><div class="v '+signCls(tot.transfer)+'">'+fmt(tot.transfer)+'</div><div class="l">振替</div></div></div>';
+ for(const k of accPeriods(a,mode)){
+  const txs=accTxList(a).filter(t=>t.date.slice(0,k.length)===k);
+  const tt=accTotals(a,txs),endBal=accBalanceAt(a,k);
+  const label=mode==="month"?k.replace("-","年")+"月":k+"年";
+  const tap=mode==="month"?"openAccMonth('"+k+"')":"setAccDetailMode('month')";
+  h+='<div class="accd-period">'+label+'</div>'+
+  '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
+   '<div><span class="lb">収支:</span><span class="'+signCls(tt.shuushi)+'">'+fmt(tt.shuushi)+'</span></div>'+
+   '<div><span class="lb">振替:</span><span class="'+signCls(tt.transfer)+'">'+fmt(tt.transfer)+'</span></div></div>'+
+   '<div class="right"><span class="lb">残高:</span><span class="'+signCls(endBal)+'">'+fmt(endBal)+'</span></div>'+
+   '<span class="chev">›</span></div>';
+ }
+ h+='<div class="accd-pad"></div>'+
+ '<div class="accd-bottom"><button class="plus" onclick="accNewTx()" aria-label="新規追加">＋</button>'+
+ '<div class="seg">'+[["month","月"],["year","年"]].map(([v,l])=>
+  '<button class="'+(mode===v?"on":"")+'" onclick="setAccDetailMode(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<button class="charge" onclick="accCharge()">チャージ</button></div>';
+ return h;
+}
+window.moveAccMonth=d=>{
+ let[y,m]=accMonthYM.split("-").map(Number);m+=d;
+ if(m<1){m=12;y--}if(m>12){m=1;y++}
+ accMonthYM=y+"-"+String(m).padStart(2,"0");render();
+};
+window.setAccMonthFilter=f=>{accMonthFilter=f;render()};
+window.accSearch=()=>{
+ const a=accById(accDetailId);if(!a)return;
+ const q=prompt("このアカウントの明細を検索");if(!q)return;
+ const hits=accTxList(a).filter(t=>(t.memo||"").includes(q)||txCategoryName(t).includes(q))
+  .slice().reverse();
+ $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
+ '<h2>「'+esc(q)+'」の検索結果（'+hits.length+'件）</h2><div class="rows">'+
+ (hits.slice(0,100).map(t=>accTxRow(a,t,null)).join("")||'<div class="empty">ありません</div>')+
+ '</div><button class="btn btn-sub" onclick="closeModal()">閉じる</button></div></div>';
+};
+function accTxRow(a,t,balAfter){
+ const d=txAccDelta(t,a),isTra=!isCounted(t)||t.type==="transfer";
+ let icon,title,sub;
+ if(t.type==="transfer"){
+  const src=accById(t.accountId),dst=accById(t.toAccountId);
+  icon=accIcon(src);title=src?src.name:"振替";
+  sub="→ "+(dst?dst.name:"")+(t.memo?" | "+t.memo:"");
+ }else if(isTra){
+  icon=catIcon(catById(t.categoryId));title=t.memo||txCategoryName(t);
+  sub=txCategoryName(t)+(t.memo&&txCategoryName(t)!=="未分類"?"":"");
+ }else{
+  icon=txIcon(t);title=txCategoryName(t);sub=t.memo||"";
+ }
+ let amt;
+ if(d>0)amt='<span class="amt-badge">+'+fmt(d)+"</span>";
+ else if(t.type==="expense"&&!isTra)amt=fmt(t.amount);
+ else amt=fmt(d);
+ return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+icon+'</div>'+
+ '<div class="main"><div class="name">'+esc(title)+'</div>'+
+ '<div class="sub">'+esc(sub)+"</div></div>"+
+ '<div><div class="amt">'+amt+'</div>'+
+ (balAfter!=null?'<div class="amt-sub">残高:'+fmt(balAfter)+"</div>":"")+"</div></div>";
+}
+function viewAccMonth(){
+ const a=accById(accDetailId);
+ if(!a){view="accounts";return viewAccounts()}
+ const ym=accMonthYM,[y,m]=ym.split("-").map(Number);
+ // 残高は初期残高から時系列に積み上げ（現在残高と一致する）
+ const balAfter=new Map();let run=accInitial(a);
+ const chronological=accTxList(a).map((t,i)=>[t,i])
+  .sort((x,z)=>x[0].date<z[0].date?-1:x[0].date>z[0].date?1:x[1]-z[1]);
+ for(const[t]of chronological){run+=txAccDelta(t,a);balAfter.set(t.id,run)}
+ const monthAll=accTxList(a).filter(t=>ymOf(t.date)===ym);
+ const tot=accTotals(a,monthAll);
+ const shown=monthAll.filter(t=>{
+  const p=accDeltaParts(t,a);
+  if(accMonthFilter==="shuushi")return p.shuushi!==0||isCounted(t);
+  if(accMonthFilter==="transfer")return p.transfer!==0;
+  return true;
+ });
+ let h='<div class="accd-top"><button class="accd-back" onclick="openAccDetail(\''+a.id+'\')" aria-label="戻る">‹</button>'+
+ '<div class="ttl">明細</div>'+
+ '<div class="accm-tools"><button onclick="accSearch()" aria-label="検索"><span class="ic">'+svgIcon("search")+'</span></button>'+
+ '<button onclick="accNewTx()" aria-label="新規追加">＋</button></div></div>'+
+ '<div class="cal-head"><button onclick="moveAccMonth(-1)">‹</button><div class="ym">'+y+"年"+m+'月</div>'+
+ '<button onclick="moveAccMonth(1)">›</button></div>'+
+ '<div class="seg" style="margin-bottom:6px">'+[["shuushi","収支"],["transfer","振替"],["both","収支+振替"]].map(([v,l])=>
+  '<button class="'+(accMonthFilter===v?"on":"")+'" style="'+(accMonthFilter===v?"color:#fff":"")+
+  '" onclick="setAccMonthFilter(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<div class="accd-sum3">'+
+  '<div><div class="v '+signCls(tot.shuushi)+'">'+fmt(tot.shuushi)+'</div><div class="l">収支</div></div>'+
+  '<div><div class="v '+signCls(tot.transfer)+'">'+fmt(tot.transfer)+'</div><div class="l">振替</div></div>'+
+  '<div><div class="v '+signCls(tot.total)+'">'+fmt(tot.total)+'</div><div class="l">合計</div></div></div>';
+ const days=[...new Set(shown.map(t=>t.date))].sort().reverse();
+ if(!days.length)h+='<div class="empty">この月の明細はありません</div>';
+ for(const date of days){
+  const txs=shown.filter(t=>t.date===date).slice().reverse();
+  const tt=accTotals(a,txs);
+  const parts=[];
+  if(tt.shuushi)parts.push("収支:"+fmt(tt.shuushi));
+  if(tt.transfer)parts.push("振替:"+fmt(tt.transfer));
+  const dd=Number(date.slice(8,10));
+  const wd=["日","月","火","水","木","金","土"][new Date(y,m-1,dd).getDay()];
+  h+='<div class="accm-day"><div class="d">'+m+"月"+dd+"日("+wd+")</div>"+
+   (parts.length?'<div class="s">'+parts.join("　")+"</div>":"")+"</div>"+
+   '<div class="rows">'+txs.map(t=>accTxRow(a,t,balAfter.get(t.id))).join("")+"</div>";
+ }
+ return h;
+}
 
 /* ---------- analysis ---------- */
 const PIE_COLORS=["#0a84ff","#ff453a","#ff9f0a","#ffd60a","#a6c93c","#30d158","#64d2ff","#bf5af2","#ff6482","#ac8e68","#98989f"];
@@ -710,12 +908,13 @@ function readFormInputs(){
  if(memo)formState.memo=memo.value;
  if(date&&date.value)formState.date=date.value;
 }
-window.openTxForm=id=>{
+window.openTxForm=(id,preset)=>{
  const t=id?data.transactions.find(x=>x.id===id):null;
- formState={id:id||"",type:t?t.type:"expense",date:t?t.date:selDate,
+ preset=preset||{};
+ formState={id:id||"",type:t?t.type:(preset.type||"expense"),date:t?t.date:(preset.date||selDate),
   amount:t?t.amount:"",catId:t?t.categoryId:null,
-  accId:t?t.accountId:(data.accounts[0]&&data.accounts[0].id),
-  toAccId:t?t.toAccountId||null:null,memo:t?t.memo||"":"",
+  accId:t?t.accountId:(preset.accId||(data.accounts[0]&&data.accounts[0].id)),
+  toAccId:t?t.toAccountId||null:(preset.toAccId||null),memo:t?t.memo||"":"",
   source:t?t.source:null};
  if(formState.type==="transfer"&&!formState.toAccId){
   const other=data.accounts.find(a=>a.id!==formState.accId);
