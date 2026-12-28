@@ -878,7 +878,10 @@ function viewHome(){
    if(tra)parts.push('振替 <span class="green">'+fmt(tra)+"</span>");
    const openFixed=dayOpenPlans.filter(p=>p.kind!=="transfer");
    const openFt=dayOpenPlans.filter(p=>p.kind==="transfer");
-   if(openFixed.length)parts.push('固定収支 <span class="green">'+fmt(openFixed.reduce((a,p)=>a+p.amount,0))+"</span>");
+   const openFixedExp=openFixed.filter(p=>p.type!=="income");
+   const openFixedInc=openFixed.filter(p=>p.type==="income");
+   if(openFixedExp.length)parts.push('固定支出 <span class="red">'+fmt(openFixedExp.reduce((a,p)=>a+p.amount,0))+"</span>");
+   if(openFixedInc.length)parts.push('固定収入 <span class="blue">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
    if(openFt.length)parts.push('固定振替 <span class="green">'+fmt(openFt.reduce((a,p)=>a+p.amount,0))+"</span>");
    const open=openDays.has(date);
    h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
@@ -905,9 +908,10 @@ function viewHome(){
  if(!dayTx.length&&!openPlans.length)h+='<div class="empty">この日の明細はありません</div>';
  return h;
 }
+const amtClsFor=(type,excluded)=>type==="income"?"blue":(type==="transfer"||excluded)?"green":"red";
 function txRow(t){
  const acc=accById(t.accountId);
- const amtCls=t.type==="income"?"blue":(t.type==="transfer"||t.excluded)?"green":"";
+ const amtCls=amtClsFor(t.type,t.excluded);
  return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+txIcon(t)+'</div>'+
  '<div class="main"><div class="name">'+esc(txCategoryName(t))+(txCategoryName(t)==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
  '<div class="sub">'+esc(t.memo||"")+"</div></div>"+
@@ -926,7 +930,7 @@ function planRow(p){
  return  '<div class="row" onclick="openFixedForm(\''+p.fixedId+'\',\''+(p.baseYM||ymOf(p.date))+'\')"><div class="ic">'+(P[p.icon]?svgIcon(p.icon):catIcon(cat))+"</div>"+
  '<div class="main"><div class="name">'+esc(p.memo)+'<span class="tag'+(p.overdue?" warn":"")+'">'+(p.overdue?"未着":"予定")+"</span></div>"+
  '<div class="sub">'+esc(p.categoryName)+"</div></div>"+
- '<div><div class="amt">'+fmt(p.amount)+'</div><div class="amt-sub">'+esc(p.accountName)+"</div></div></div>";
+ '<div><div class="amt '+amtClsFor(p.type)+'">'+fmt(p.amount)+'</div><div class="amt-sub">'+esc(p.accountName)+"</div></div></div>";
 }
 window.openSearch=()=>{
  const q=prompt("メモ・カテゴリで検索");if(!q)return;
@@ -1387,11 +1391,11 @@ function viewAnalysis(){
  if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
  h+='<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
  '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>"<div><i style='background:"+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"+
- '<div style="font-size:19px;font-weight:700;margin:10px 2px">合計：'+fmt(total)+"　1日平均："+fmt(total/days)+"</div>"+
+ '<div style="font-size:19px;font-weight:700;margin:10px 2px">合計：<span class="'+amtClsFor(anaKind)+'">'+fmt(total)+'</span>　1日平均：<span class="'+amtClsFor(anaKind)+'">'+fmt(total/days)+"</span></div>"+
   '<table class="rank"><tr><th>#</th><th>カテゴリ</th><th class="r">金額</th><th class="r">割合</th></tr>'+
  sorted.map(([k,v],i)=>{const c=catByName(k,anaKind);
   return "<tr><td style='border-left:4px solid "+PIE_COLORS[i%PIE_COLORS.length]+"'>"+(i+1)+"</td><td>"+catIcon(c)+esc(k)+
-  '</td><td class="r">'+fmt(v)+'</td><td class="r">'+(v/total*100).toFixed(2)+"%</td></tr>"}).join("")+"</table>";
+  '</td><td class="r '+amtClsFor(anaKind)+'">'+fmt(v)+'</td><td class="r">'+(v/total*100).toFixed(2)+"%</td></tr>"}).join("")+"</table>";
  return h;
 }
 
@@ -1425,11 +1429,11 @@ function viewFixed(){
  const fxRow=f=>'<div class="row" onclick="openFixedForm(\''+f.id+'\')"><div class="ic">'+
   fixedIcon(f)+'</div><div class="main"><div class="name">'+esc(f.name)+"</div>"+
   '<div class="sub">'+esc(fxSub(f))+"</div></div>"+
-  '<div><div class="amt'+(f.type==="income"?" blue":"")+'">'+fmt(f.amount)+'</div><div class="amt-sub">'+esc(f.accountName)+"</div></div></div>";
+  '<div><div class="amt '+amtClsFor(f.type)+'">'+fmt(f.amount)+'</div><div class="amt-sub">'+esc(f.accountName)+"</div></div></div>";
  const secTotal=list=>{
   const exp=list.filter(f=>f.type!=="income").reduce((s,f)=>s+f.amount,0);
   const inc=list.filter(f=>f.type==="income").reduce((s,f)=>s+f.amount,0);
-  return "支出："+fmt(exp)+(inc?"　収入："+fmt(inc):"");
+  return '支出：<span class="red">'+fmt(exp)+"</span>"+(inc?'　収入：<span class="blue">'+fmt(inc)+"</span>":"");
  };
  return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><button class="circle" onclick="openFixedForm()" aria-label="追加">＋</button></div>'+
  '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
@@ -1456,7 +1460,7 @@ function viewFixedTransfers(){
   (P[f.icon]?svgIcon(f.icon):svgIcon("repay"))+'</div><div class="main"><div class="name">'+esc(f.name)+"</div>"+
   '<div class="sub">'+esc(ftSub(f))+"</div></div>"+
   '<div><div class="amt green">'+fmt(f.amount)+'</div><div class="amt-sub">振替</div></div></div>';
- const secTotal=l=>"振替："+fmt(l.reduce((s,f)=>s+f.amount,0));
+ const secTotal=l=>'振替：<span class="green">'+fmt(l.reduce((s,f)=>s+f.amount,0))+"</span>";
  return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定振替</div><button class="circle" onclick="openFixedTransferForm()" aria-label="追加">＋</button></div>'+
  '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
  '<div class="rows">'+(monthly.map(ftRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
