@@ -117,6 +117,8 @@ background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:10
 .cat-cell .nm{font-size:13.5px;font-weight:600}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));
 background:var(--card2);color:var(--ink);padding:11px 18px;border-radius:999px;z-index:60;font-size:13.5px;max-width:92vw;text-align:center}
+.sync-ind{position:fixed;left:50%;transform:translate(-50%,-8px);top:calc(64px + env(safe-area-inset-top));background:rgba(44,44,46,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--ink);padding:6px 14px;border-radius:999px;z-index:65;font-size:12px;pointer-events:none;opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
+.sync-ind.on{opacity:1;transform:translate(-50%,0)}
 .empty{color:var(--mut);text-align:center;padding:28px 0}
 .link-row{display:flex;justify-content:space-between;align-items:center;padding:15px 14px;border-bottom:1px solid #2c2c2e;cursor:pointer;font-size:16px}
 .link-row:last-child{border-bottom:0}
@@ -216,7 +218,7 @@ img,svg,table{max-width:100%}
 .amt-badge{background:rgba(10,132,255,.22);color:var(--blue);border-radius:8px;padding:1px 8px}
 </style></head><body>
 <div id="app" class="wrap"></div>
-<div id="modal"></div><div id="toast"></div>
+<div id="modal"></div><div id="toast"></div><div id="syncInd" class="sync-ind" aria-live="polite"></div>
 <script>
 "use strict";
 const SUPABASE_URL="https://bfhqcluogkmjchibrmdb.supabase.co";
@@ -454,6 +456,38 @@ async function pullSync(){
  if(error)throw error;
  return row?row.payload:null;
 }
+/* 自動同期: 起動・ログイン時と、裏から戻った時に最新分を取り込む（ME側の取得は1時間ごとのまま） */
+let syncing=false,lastAutoSyncAt=0,syncIndTimer=null;
+function showSyncInd(msg,holdMs){
+ const el=$("#syncInd");if(!el)return;
+ clearTimeout(syncIndTimer);el.textContent=msg;el.classList.add("on");
+ if(holdMs)syncIndTimer=setTimeout(()=>el.classList.remove("on"),holdMs);
+}
+function hideSyncInd(){const el=$("#syncInd");if(el)el.classList.remove("on")}
+async function autoSync(force){
+ if(!sb||!user||syncing)return null;
+ if(!force&&Date.now()-lastAutoSyncAt<30000)return null; // 復帰が続いても取り込みすぎない
+ syncing=true;showSyncInd("同期中…");
+ try{
+  const sync=await pullSync();
+  lastAutoSyncAt=Date.now();
+  if(!sync){hideSyncInd();return null}
+  const first=!data.seeded;
+  const r=mergeSync(sync);data.seeded=true;
+  if(r.added||r.updated||first)save();
+  // 入力中（モーダル表示中）は画面を作り直さない
+  if(!$("#modal").innerHTML)render();
+  if(first&&r.added)toast("過去分を取り込みました");
+  showSyncInd("同期しました",1400);
+  return r;
+ }catch(e){
+  console.warn("sync",e&&e.message);hideSyncInd();return null; // 失敗してもアプリはそのまま使える
+ }finally{syncing=false}
+}
+document.addEventListener("visibilitychange",()=>{
+ if(document.visibilityState==="visible")autoSync(false);
+});
+window.addEventListener("pageshow",e=>{if(e.persisted)autoSync(false)});
 
 /* ---------- persistence ---------- */
 let saveTimer=null;
@@ -478,12 +512,7 @@ async function loadData(){
  if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
  data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
  migrateCatIcons();migrateAccIcons();
- try{
-  const sync=await pullSync();
-  if(sync){const first=!data.seeded;const r=mergeSync(sync);data.seeded=true;
-   if(r.added||r.updated||first)save();
-   if(first&&r.added)toast("過去分を取り込みました")}
- }catch(e){console.warn("sync",e&&e.message)}
+ await autoSync(true); // 起動・ログイン完了時に自動で取り込む
 }
 
 /* ---------- auth ---------- */
@@ -992,11 +1021,15 @@ function viewSettings(){
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
 }
 window.manualSync=async btn=>{
- btn.style.opacity=".5";
+ if(syncing)return;
+ syncing=true;btn.style.opacity=".5";showSyncInd("同期中…");
  try{const sync=await pullSync();
-  if(!sync){toast("同期データがまだありません");render();return}
+  lastAutoSyncAt=Date.now();
+  if(!sync){hideSyncInd();toast("同期データがまだありません");render();return}
   const r=mergeSync(sync);data.seeded=true;save();render();
-  toast("同期しました（新規"+r.added+"件）")}catch(e){toast("同期データを取得できませんでした");render()}
+  showSyncInd("同期しました",1400);
+  toast("同期しました（新規"+r.added+"件）")}catch(e){hideSyncInd();toast("同期データを取得できませんでした");render()}
+ finally{syncing=false}
 };
 
 /* ---------- transaction form ---------- */
