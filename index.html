@@ -231,6 +231,48 @@ img,svg,table{max-width:100%}
 .accm-day .d{font-size:16px;font-weight:700}
 .accm-day .s{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
 .amt-badge{background:rgba(10,132,255,.22);color:var(--blue);border-radius:8px;padding:1px 8px}
+/* アカウント左スワイプ（編集=緑・削除=赤） */
+.acc-swipe{position:relative;overflow:hidden;border-bottom:1px solid #2c2c2e;background:#000}
+.acc-swipe:last-child{border-bottom:0}
+.acc-swipe .row{position:relative;z-index:1;background:var(--card);border-bottom:0;touch-action:pan-y;
+ -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;will-change:transform}
+.acc-swipe-actions{position:absolute;top:0;right:0;bottom:0;display:flex;align-items:stretch;gap:8px;padding:6px 8px 6px 0}
+.acc-swipe-actions button{width:68px;border-radius:14px;font-weight:700;font-size:14px;color:#fff}
+.acc-swipe-actions .sw-edit{background:#22b84d}
+.acc-swipe-actions .sw-del{background:var(--red)}
+.rows.sorting .acc-swipe{overflow:visible} /* 並べ替えドラッグが切り取られないように */
+.rows.sorting .acc-swipe .row{touch-action:auto}
+/* アカウント追加・編集（毎日家計簿風カード行） */
+.acc-form-top{display:flex;align-items:center;gap:10px;margin:4px 0 18px}
+.acc-form-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0}
+.acc-form-card{background:var(--card);border-radius:18px;padding:2px 16px;margin-bottom:14px}
+.acc-form-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:0.5px solid #2c2c2e;font-size:15px;min-width:0}
+.acc-form-row:first-child{border-top:0}
+.acc-form-row .lb{flex:none}
+.acc-form-row input[type="text"],.acc-form-row input[type="number"]{margin-left:auto;min-width:0;flex:1;text-align:right;background:none;border:0;outline:none;font-size:16px!important}
+.acc-form-row input::placeholder{color:var(--mut)}
+.acc-form-row .chev{color:var(--mut);flex:none;font-size:16px}
+.acc-form-note{color:var(--mut);font-size:12px;margin:-6px 2px 14px;line-height:1.6}
+.acc-icon-cur{margin-left:auto;width:40px;height:40px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
+.acc-icon-cur svg{width:23px;height:23px;display:block}
+.switch{margin-left:auto;position:relative;width:52px;height:32px;flex:none}
+.switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
+.switch .tr{position:absolute;inset:0;border-radius:999px;background:#48484a;transition:background .2s}
+.switch .tr::after{content:"";position:absolute;top:2px;left:2px;width:28px;height:28px;border-radius:50%;background:#fff;transition:transform .2s}
+.switch input:checked + .tr{background:var(--green)}
+.switch input:checked + .tr::after{transform:translateX(20px)}
+/* アイコン一覧（レジストリ羅列） */
+.icon-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;width:100%}
+.icon-cell{background:var(--card);border-radius:14px;padding:14px 2px 11px;text-align:center;cursor:pointer;border:2px solid transparent;min-width:0;overflow:hidden;color:#fff}
+.icon-cell.on{border-color:var(--accent)}
+.icon-cell .ic{display:block;margin-bottom:5px}
+.icon-cell .ic svg{width:27px;height:27px;margin:0 auto;display:block}
+.icon-cell .nm{font-size:11.5px;font-weight:500;color:var(--mut);display:block;word-break:break-all;line-height:1.35}
+.icon-sec{color:var(--mut);font-weight:700;font-size:13px;margin:16px 2px 8px}
+.icon-sec:first-of-type{margin-top:2px}
+/* カテゴリ長押しドラッグ並べ替え */
+.cat-grid.mgr .cat-cell{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.cat-cell.cat-dragging{position:relative;z-index:6;background:var(--card2);box-shadow:0 10px 26px rgba(0,0,0,.65);cursor:grabbing}
 </style></head><body>
 <div id="app" class="wrap"></div>
 <div id="modal"></div><div id="toast"></div><div id="syncInd" class="sync-ind" aria-live="polite"></div>
@@ -293,6 +335,33 @@ const P={
  navGear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
 };
 const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow"};
+/* アイコンレジストリ: 新しいアイコンは上の P にパスを1行足し、下の ICON_META に
+   [キー,"表示名","グループ"] を1行足すだけで、アカウント追加・編集のアイコン一覧に自動で並ぶ。
+   ICON_META に無い P のキーも一覧には出る（表示名はキー名）。Museが生成して追加する時もこの2か所だけ触る。 */
+const ICON_META=[
+ ["wallet","財布","アカウント"],["cash","現金","アカウント"],["bank","銀行","アカウント"],
+ ["card","カード","アカウント"],["iccard","ICカード","アカウント"],["chart","証券・グラフ","アカウント"],
+ ["coinbag","チップ袋","アカウント"],["banknote","お札","アカウント"],["coins","コイン","アカウント"],
+ ["person","人","アカウント"],["yen","円","アカウント"],
+ ["plate","外食","カテゴリ"],["fork","食費","カテゴリ"],["train","電車","カテゴリ"],["bus","バス","カテゴリ"],
+ ["lotus","健康美容","カテゴリ"],["plane","旅行","カテゴリ"],["shirt","服","カテゴリ"],["sofa","日用品","カテゴリ"],
+ ["heart","ハート","カテゴリ"],["car","車","カテゴリ"],["medical","医療","カテゴリ"],["briefcase","仕事","カテゴリ"],
+ ["gift","プレゼント","カテゴリ"],["book","学習","カテゴリ"],["dice","ギャンブル","カテゴリ"],["repay","返済","カテゴリ"],
+ ["lend","貸付","カテゴリ"],["borrow","借入","カテゴリ"],["sliders","調整","カテゴリ"],["cigarette","煙草","カテゴリ"],
+ ["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
+ ["search","検索","その他"],
+];
+function iconRegistry(){
+ const seen=new Set(),out=[];
+ for(const[key,label,group]of ICON_META){
+  if(!P[key]||seen.has(key))continue;seen.add(key);out.push({key,label,group});
+ }
+ for(const key of Object.keys(P)){ // レジストリ未登録の既存アイコンも羅列する（ナビ用は除く）
+  if(seen.has(key)||key.startsWith("nav"))continue;seen.add(key);
+  out.push({key,label:key,group:"その他"});
+ }
+ return out;
+}
 function svgIcon(key){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(P[key]||P.tag)+"</svg>"}
 function catIcon(c){if(!c)return svgIcon("question");return svgIcon(P[c.icon]?c.icon:(CAT_ICON_BY_NAME[c.name]||"tag"))}
 function migrateCatIcons(){for(const kind of["expense","income"])for(const c of data.categories[kind]||[])c.icon=P[c.icon]?c.icon:(CAT_ICON_BY_NAME[c.name]||"tag")}
@@ -697,7 +766,55 @@ let accSort={on:false};
 window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
 window.accRowTap=id=>{
  if(accSort.on)return; // 並べ替え中は右の≡ドラッグのみ
+ if(Date.now()<accSwipe.suppressUntil)return; // スワイプ直後のタップは無効
+ if(accSwipe.openId){closeAccSwipe();return} // 開いていたら閉じるだけ
  openAccDetail(id);
+};
+/* 左スワイプで編集・削除を出す（並べ替えモードでは無効） */
+const ACC_SWIPE_W=160; // 編集68+削除68+隙間・余白
+let accSwipe={openId:null,suppressUntil:0,drag:null};
+function accSwipeRowEl(id){return document.querySelector('.acc-swipe[data-acc-id="'+id+'"] .row')}
+function setAccSwipeX(id,x,animate){
+ const el=accSwipeRowEl(id);if(!el)return;
+ el.style.transition=animate?"transform .22s ease":"none";
+ el.style.transform=x?"translateX("+x+"px)":"";
+}
+function closeAccSwipe(){
+ if(!accSwipe.openId)return;
+ setAccSwipeX(accSwipe.openId,0,true);accSwipe.openId=null;
+}
+window.accSwipeStart=(e,id)=>{
+ if(accSort.on||accSwipe.drag)return;
+ if(e.pointerType==="mouse"&&e.button!==0)return;
+ if(accSwipe.openId&&accSwipe.openId!==id)closeAccSwipe();
+ accSwipe.drag={id,startX:e.clientX,startY:e.clientY,dx:0,
+  baseX:accSwipe.openId===id?-ACC_SWIPE_W:0,active:false,pointerId:e.pointerId};
+ const move=ev=>{
+  const d=accSwipe.drag;if(!d||ev.pointerId!==d.pointerId)return;
+  const dx=ev.clientX-d.startX,dy=ev.clientY-d.startY;
+  if(!d.active){
+   if(Math.abs(dx)<10||Math.abs(dx)<=Math.abs(dy))return; // 縦スクロール優先
+   d.active=true;
+  }
+  ev.preventDefault();
+  d.dx=dx;
+  setAccSwipeX(d.id,Math.max(-ACC_SWIPE_W,Math.min(0,d.baseX+dx)),false);
+ };
+ const up=ev=>{
+  const d=accSwipe.drag;if(!d||ev.pointerId!==d.pointerId)return;
+  document.removeEventListener("pointermove",move);
+  document.removeEventListener("pointerup",up);
+  document.removeEventListener("pointercancel",up);
+  accSwipe.drag=null;
+  if(!d.active)return;
+  accSwipe.suppressUntil=Date.now()+350;
+  const open=d.baseX+d.dx<-ACC_SWIPE_W/2;
+  accSwipe.openId=open?d.id:null;
+  setAccSwipeX(d.id,open?-ACC_SWIPE_W:0,true);
+ };
+ document.addEventListener("pointermove",move,{passive:false});
+ document.addEventListener("pointerup",up);
+ document.addEventListener("pointercancel",up);
 };
 /* 三本線ハンドルのドラッグ並べ替え（pointer events、ハンドル上でのみ開始） */
 let accDrag=null;
@@ -706,7 +823,8 @@ window.accDragStart=(e,id)=>{
  e.preventDefault();e.stopPropagation();
  const rowEl=e.currentTarget.closest(".row[data-acc-id]");
  if(!rowEl||!rowEl.parentElement)return;
- const rows=[...rowEl.parentElement.querySelectorAll(".row[data-acc-id]")];
+ const wrapEl=rowEl.closest(".rows")||rowEl.parentElement;
+ const rows=[...wrapEl.querySelectorAll(".row[data-acc-id]")];
  const startIdx=rows.indexOf(rowEl);
  if(startIdx<0)return;
  const rects=rows.map(r=>r.getBoundingClientRect());
@@ -761,7 +879,14 @@ function viewAccounts(){
  const rows=data.accounts.map(a=>{
   const bal=accBalance(a);
   if(!a.excludeAsset){if(bal>=0)assets+=bal;else liab+=-bal}
-  return '<div class="row" data-acc-id="'+a.id+'" onclick="accRowTap(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
+  return '<div class="acc-swipe" data-acc-id="'+a.id+'">'+
+  (accSort.on?""
+   :'<div class="acc-swipe-actions">'+
+    '<button class="sw-edit" onclick="openAccForm(\''+a.id+'\')">編集</button>'+
+    '<button class="sw-del" onclick="delAcc(\''+a.id+'\')">削除</button></div>')+
+  '<div class="row" data-acc-id="'+a.id+'" onclick="accRowTap(\''+a.id+'\')"'+
+  (accSort.on?"":' onpointerdown="accSwipeStart(event,\''+a.id+'\')"')+
+  '><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div>"+
   '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
@@ -770,7 +895,7 @@ function viewAccounts(){
     +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
     +'<path d="M4 7h16M4 12h16M4 17h16"/></svg></div>'
    :"")+
-  "</div>";
+  "</div></div>";
  }).join("");
  return '<div class="hd"><button class="acc-sort-btn'+(accSort.on?" on":"")+'" onclick="toggleAccSort()">'+(accSort.on?"完了":"並べ替え")+'</button>'+
  '<div class="ttl">アカウント</div>'+
@@ -781,27 +906,87 @@ function viewAccounts(){
  '<div class="sec">アカウント一覧</div><div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
+let accForm=null; // {id,name,icon,initialBalance,excludeAsset}
 window.openAccForm=id=>{
- const a=id?accById(id):{name:"",icon:"bank",excludeAsset:false,initialBalance:0};
- $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
- "<h2>"+(id?"アカウント編集":"アカウント追加")+"</h2>"+
- '<div class="field"><label>名前</label><input id="accName" value="'+esc(a.name)+'"></div>'+
-
- '<div class="field"><label>初期残高（ME残高がある口座は手入力分の調整用）</label><input id="accInit" type="number" inputmode="numeric" value="'+(a.initialBalance||0)+'"></div>'+
- '<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="accEx" '+(a.excludeAsset?"checked":"")+'> 資産に計上しない</label>'+
- '<button class="btn" onclick="saveAcc(\''+(id||"")+'\')">保存</button>'+
- (id?'<button class="btn btn-danger" onclick="delAcc(\''+id+'\')">削除</button>':"")+
- '<button class="btn btn-sub" onclick="closeModal()">キャンセル</button></div></div>';
+ const a=id?accById(id):null;
+ if(id&&!a)return;
+ accForm={id:id||null,
+  name:a?a.name:"",
+  icon:a?(P[a.icon]?a.icon:accIconKeyByName(a.name)):"wallet",
+  // ME残高がある口座は明細から逆算した初期残高を表示（残高はME残高が正で上書きしない）
+  initialBalance:a?(a.meBalance!=null?Math.round(accInitial(a)):(a.initialBalance||0)):0,
+  excludeAsset:a?!!a.excludeAsset:false};
+ renderAccForm();
 };
-window.saveAcc=id=>{
- const name=$("#accName").value.trim();if(!name)return;
- if(!id&&accByName(name)){toast("同じ名前のアカウントがあるよ");return}
- const a=id?accById(id):{id:uid(),meNames:[name],meBalance:null};
- if(!a)return;
- a.name=name;a.icon=accIconKeyByName(name);
- a.initialBalance=Number($("#accInit").value)||0;a.excludeAsset=$("#accEx").checked;
- if(!id)data.accounts.push(a);
+function readAccFormInputs(){
+ if(!accForm)return;
+ const n=$("#accName"),i=$("#accInit"),x=$("#accEx");
+ if(n)accForm.name=n.value;
+ if(i)accForm.initialBalance=Number(i.value)||0;
+ if(x)accForm.excludeAsset=!!x.checked;
+}
+function renderAccForm(){
+ const f=accForm;if(!f)return;
+ const a=f.id?accById(f.id):null;
+ const isME=!!(a&&a.meBalance!=null);
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="acc-form-top"><button class="entry-x" onclick="accForm=null;closeModal()" aria-label="閉じる">×</button>'+
+ '<div class="ttl">'+(f.id?"アカウント編集":"アカウント新規")+"</div>"+
+ '<button class="entry-save-top" onclick="saveAcc()">保存</button></div>'+
+ '<div class="acc-form-card">'+
+ '<div class="acc-form-row"><span class="lb">名称</span>'+
+ '<input id="accName" type="text" placeholder="名称" value="'+esc(f.name)+'"></div>'+
+ '<div class="acc-form-row"><span class="lb">初期残高</span>'+
+ '<input id="accInit" type="number" inputmode="numeric" value="'+(f.initialBalance||0)+'"></div>'+
+ '<div class="acc-form-row"><span class="lb">資産非計上</span>'+
+ '<label class="switch"><input type="checkbox" id="accEx"'+(f.excludeAsset?" checked":"")+'><span class="tr"></span></label></div>'+
+ '<button class="acc-form-row" style="width:100%;text-align:left" onclick="openAccIconPicker()">'+
+ '<span class="lb">アイコン</span><span class="acc-icon-cur">'+svgIcon(f.icon)+'</span>'+
+ '<span class="chev">›</span></button>'+
+ "</div>"+
+ (isME?'<p class="acc-form-note">このアカウントはマネーフォワードMEと同期しているため、残高はMEの残高が正になります。初期残高は明細から逆算した表示で、変更してもME残高は上書きされません。</p>':"")+
+ (f.id?'<button class="btn btn-danger" onclick="delAcc(\''+f.id+'\')">削除</button>':"")+
+ "</div></div>";
+}
+window.openAccIconPicker=()=>{
+ readAccFormInputs();
+ if(!accForm)return;
+ const groups=[];
+ for(const ic of iconRegistry()){
+  let g=groups.find(x=>x.name===ic.group);
+  if(!g){g={name:ic.group,items:[]};groups.push(g)}
+  g.items.push(ic);
+ }
+ $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ '<div class="picker-head"><button class="entry-x" onclick="renderAccForm()" aria-label="戻る">‹</button>'+
+ '<div class="ttl">アイコン</div><span style="width:52px"></span></div>'+
+ groups.map(g=>'<div class="icon-sec">'+esc(g.name)+'</div><div class="icon-grid">'+
+  g.items.map(ic=>'<div class="icon-cell'+(accForm.icon===ic.key?" on":"")+'" data-icon="'+ic.key+'" onclick="pickAccIcon(\''+ic.key+'\')">'+
+   '<span class="ic">'+svgIcon(ic.key)+'</span><span class="nm">'+esc(ic.label)+"</span></div>").join("")+
+  "</div>").join("")+
+ '<p class="acc-form-note" style="margin-top:16px">欲しいアイコンがなければMuseに言ってね。生成してここに追加できるよ。</p>'+
+ "</div></div>";
+};
+window.pickAccIcon=key=>{
+ if(!accForm||!P[key])return;
+ accForm.icon=key;renderAccForm();
+};
+window.saveAcc=()=>{
+ readAccFormInputs();
+ const f=accForm;if(!f)return;
+ const name=(f.name||"").trim();
+ if(!name){toast("名前を入力してね");return}
+ const dup=data.accounts.find(x=>x.id!==f.id&&(x.name===name||(x.meNames||[]).includes(name)));
+ if(dup){toast("同じ名前のアカウントがあるよ");return}
+ let a=f.id?accById(f.id):null;
+ if(f.id&&!a)return;
+ if(!a){a={id:uid(),meNames:[name],meBalance:null};data.accounts.push(a)}
+ a.name=name;
+ a.icon=P[f.icon]?f.icon:accIconKeyByName(name);
+ a.initialBalance=Number(f.initialBalance)||0;
+ a.excludeAsset=!!f.excludeAsset;
  forgetDeletedAccount(name); // 手動で作り直したら削除済みリストから外す
+ accForm=null;accSwipe.openId=null;
  save();closeModal();render();toast("保存しました");
 };
 window.delAcc=id=>{
@@ -810,6 +995,7 @@ window.delAcc=id=>{
  rememberDeletedAccount(a); // 同期で復活しないよう削除済みとして記録
  data.accounts=data.accounts.filter(x=>x.id!==id);
  if(accDetailId===id)accDetailId=null;
+ accForm=null;accSwipe.openId=null;
  save();closeModal();view="accounts";render();toast("削除しました");
 };
 
@@ -1122,10 +1308,11 @@ window.setFormType=v=>{
  }
  renderTxForm();
 };
-function catGridHTML(kind,cellOnclick,selId){
+function catGridHTML(kind,cellOnclick,selId,draggable){
  const cats=data.categories[kind];
- return '<div class="cat-grid">'+cats.map(c=>
-  '<div class="cat-cell'+(selId===c.id?" on sel":"")+'" onclick="'+cellOnclick+'(\''+c.id+'\')">'+
+ return '<div class="cat-grid'+(draggable?" mgr":"")+'">'+cats.map(c=>
+  '<div class="cat-cell'+(selId===c.id?" on sel":"")+'" data-cat-id="'+c.id+'" onclick="'+cellOnclick+'(\''+c.id+'\')"'+
+  (draggable?' onpointerdown="catDragStart(event,\''+c.id+'\')" oncontextmenu="return false"':"")+">"+
   '<span class="ic">'+catIcon(c)+'</span><span class="nm">'+esc(c.name)+"</span></div>").join("")+
   '<div class="cat-cell add" onclick="addCatPrompt(\''+kind+'\')">'+
   '<span class="plus">＋</span><span class="nm">カテゴリ追加</span></div></div>';
@@ -1251,7 +1438,7 @@ function renderCatManager(){
  const sel=data.categories[kind].find(c=>c.id===selId);
  const idx=sel?data.categories[kind].indexOf(sel):-1;
  let note="";
- if(mode==="manage")note='<p class="cat-note">カテゴリをタップすると名前の変更・削除ができます</p>';
+ if(mode==="manage")note='<p class="cat-note">タップで名前の変更・削除、長押しドラッグで並べ替えができます</p>';
  if(mode==="sort")note='<div class="sort-bar"><span class="nm">'+(sel?esc(sel.name):"動かすカテゴリをタップ")+"</span>"+
   '<button onclick="moveSelCat(-1)"'+(!sel||idx<=0?" disabled":"")+' aria-label="前へ">◀</button>'+
   '<button onclick="moveSelCat(1)"'+(!sel||idx>=data.categories[kind].length-1?" disabled":"")+' aria-label="後へ">▶</button></div>';
@@ -1265,12 +1452,95 @@ function renderCatManager(){
  '<button onclick="addCatPrompt(\''+kind+'\')">＋ 追加</button>'+
  '<button class="'+(mode==="manage"?"on":"")+'" onclick="setCatMgrMode(\'manage\')">'+
   svgIcon("navGear").replace("<svg",'<svg class="gear"')+"管理</button></div>"+
- note+catGridHTML(kind,"catCellTap",mode==="sort"?selId:null)+
+ note+catGridHTML(kind,"catCellTap",mode==="sort"?selId:null,true)+
  "</div></div>";
 }
 window.catCellTap=id=>{
+ if(Date.now()<catDrag.suppressUntil)return; // 長押しドラッグ直後のタップは無効
  if(catMgr.mode==="sort"){catMgr.selId=catMgr.selId===id?null:id;renderCatManager();return}
  if(catMgr.mode==="manage"){openCatEdit(id);return}
+};
+/* 長押し→ドラッグで並べ替え（4列グリッド、指に追従し他がずれる。離したら保存） */
+let catDrag={suppressUntil:0,state:null};
+window.catDragStart=(e,id)=>{
+ if(catDrag.state)return;
+ if(e.pointerType==="mouse"&&e.button!==0)return;
+ const cellEl=e.currentTarget;
+ const gridEl=cellEl.parentElement;
+ if(!gridEl)return;
+ const cells=[...gridEl.querySelectorAll(".cat-cell[data-cat-id]")];
+ const startIdx=cells.indexOf(cellEl);
+ if(startIdx<0)return;
+ const st={id,kind:catMgr.kind,cellEl,cells,startIdx,curIdx:startIdx,
+  startX:e.clientX,startY:e.clientY,active:false,pointerId:e.pointerId,timer:null,rects:null};
+ catDrag.state=st;
+ const cleanup=()=>{
+  clearTimeout(st.timer);
+  document.removeEventListener("pointermove",move);
+  document.removeEventListener("pointerup",up);
+  document.removeEventListener("pointercancel",up);
+  document.removeEventListener("touchmove",blockScroll);
+  if(catDrag.state===st)catDrag.state=null;
+ };
+ const blockScroll=ev=>{if(st.active)ev.preventDefault()};
+ const activate=()=>{
+  if(catDrag.state!==st||st.active)return;
+  st.active=true;
+  st.rects=st.cells.map(c=>c.getBoundingClientRect());
+  st.cellEl.classList.add("cat-dragging");
+  st.cells.forEach(c=>{if(c!==st.cellEl)c.style.transition="transform .18s ease"});
+  st.cellEl.style.transform="scale(1.06)";
+  if(navigator.vibrate)try{navigator.vibrate(10)}catch(_){}
+ };
+ st.timer=setTimeout(activate,320);
+ const move=ev=>{
+  if(catDrag.state!==st||ev.pointerId!==st.pointerId)return;
+  const dx=ev.clientX-st.startX,dy=ev.clientY-st.startY;
+  if(!st.active){
+   if(Math.hypot(dx,dy)>10)cleanup(); // 長押し前に動いたらスクロール扱い
+   return;
+  }
+  ev.preventDefault();
+  st.cellEl.style.transform="translate("+dx+"px,"+dy+"px) scale(1.06)";
+  const r0=st.rects[st.startIdx];
+  const cx=r0.left+r0.width/2+dx,cy=r0.top+r0.height/2+dy;
+  // ドラッグ中セルの中心が読み順で何番目に入るか
+  let target=0;
+  st.rects.forEach((r,i)=>{
+   if(i===st.startIdx)return;
+   const ccx=r.left+r.width/2,ccy=r.top+r.height/2;
+   if(ccy<cy-r.height/2||(Math.abs(ccy-cy)<=r.height/2&&ccx<=cx))target++;
+  });
+  target=Math.max(0,Math.min(st.cells.length-1,target));
+  if(target!==st.curIdx){
+   st.curIdx=target;
+   const order=st.cells.map((_,i)=>i);
+   order.splice(st.startIdx,1);order.splice(target,0,st.startIdx);
+   st.cells.forEach((c,i)=>{
+    if(c===st.cellEl)return;
+    const ni=order.indexOf(i);
+    const sx=st.rects[ni].left-st.rects[i].left,sy=st.rects[ni].top-st.rects[i].top;
+    c.style.transform=(sx||sy)?"translate("+sx+"px,"+sy+"px)":"";
+   });
+  }
+ };
+ const up=ev=>{
+  if(catDrag.state!==st||ev.pointerId!==st.pointerId)return;
+  const wasActive=st.active,startIdx=st.startIdx,curIdx=st.curIdx,kind=st.kind;
+  cleanup();
+  if(!wasActive)return; // 通常タップはそのまま
+  catDrag.suppressUntil=Date.now()+350;
+  if(curIdx!==startIdx){
+   const moved=data.categories[kind].splice(startIdx,1)[0];
+   data.categories[kind].splice(curIdx,0,moved);
+   save();
+  }
+  renderCatManager();
+ };
+ document.addEventListener("pointermove",move,{passive:false});
+ document.addEventListener("pointerup",up);
+ document.addEventListener("pointercancel",up);
+ document.addEventListener("touchmove",blockScroll,{passive:false});
 };
 window.moveSelCat=d=>{
  const a=data.categories[catMgr.kind];
