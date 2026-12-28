@@ -180,6 +180,12 @@ img,svg,table{max-width:100%}
 .acc-edit-btn{flex:none;height:32px;border-radius:999px;background:var(--card2);padding:0 14px;font-size:13px;font-weight:600}
 .acc-sort-btn{height:44px;border-radius:999px;background:var(--card);padding:0 16px;font-weight:600;font-size:13.5px;flex:none}
 .acc-sort-btn.on{background:var(--accent);color:#fff}
+.drag-handle{flex:none;width:40px;height:48px;margin:-6px -8px -6px 0;display:flex;align-items:center;justify-content:center;
+ touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;color:#8e8e93}
+.drag-handle svg{width:22px;height:22px;display:block;pointer-events:none}
+.rows.sorting .row{cursor:default}
+.row.dragging{position:relative;z-index:5;background:var(--card2);box-shadow:0 6px 18px rgba(0,0,0,.55);border-radius:12px;cursor:grabbing}
+.row.dragging .drag-handle{cursor:grabbing;color:#fff}
 .accd-edit{height:46px;border-radius:999px;background:var(--card);padding:0 20px;font-weight:600;font-size:14px;flex:none}
 .accd-bal{text-align:center;font-size:38px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
 .accd-bal-lb{text-align:center;color:var(--mut);font-size:13px;margin:2px 0 20px}
@@ -641,42 +647,93 @@ function accBalance(a){
  const all=data.transactions.reduce((s,t)=>s+txAccDelta(t,a),0);
  return (a.initialBalance||0)+all;
 }
-let accSort={on:false,selId:null};
-window.toggleAccSort=()=>{accSort.on=!accSort.on;accSort.selId=null;render()};
+let accSort={on:false};
+window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
 window.accRowTap=id=>{
- if(accSort.on){accSort.selId=accSort.selId===id?null:id;render();return}
+ if(accSort.on)return; // 並べ替え中は右の≡ドラッグのみ
  openAccDetail(id);
 };
-window.moveSelAcc=d=>{
- const i=data.accounts.findIndex(a=>a.id===accSort.selId),j=i+d;
- if(i<0||j<0||j>=data.accounts.length)return;
- [data.accounts[i],data.accounts[j]]=[data.accounts[j],data.accounts[i]];
- save();render();
+/* 三本線ハンドルのドラッグ並べ替え（pointer events、ハンドル上でのみ開始） */
+let accDrag=null;
+window.accDragStart=(e,id)=>{
+ if(!accSort.on||accDrag)return;
+ e.preventDefault();e.stopPropagation();
+ const rowEl=e.currentTarget.closest(".row[data-acc-id]");
+ if(!rowEl||!rowEl.parentElement)return;
+ const rows=[...rowEl.parentElement.querySelectorAll(".row[data-acc-id]")];
+ const startIdx=rows.indexOf(rowEl);
+ if(startIdx<0)return;
+ const rects=rows.map(r=>r.getBoundingClientRect());
+ accDrag={id,rows,rowEl,startY:e.clientY,startIdx,curIdx:startIdx,
+  h:rects[startIdx].height,rects,pointerId:e.pointerId};
+ rowEl.classList.add("dragging");
+ rows.forEach(r=>{if(r!==rowEl)r.style.transition="transform .15s ease"});
+ try{e.currentTarget.setPointerCapture(e.pointerId)}catch(_){}
+ const move=ev=>{
+  if(!accDrag||ev.pointerId!==accDrag.pointerId)return;
+  ev.preventDefault();
+  const dy=ev.clientY-accDrag.startY;
+  accDrag.rowEl.style.transform="translateY("+dy+"px)";
+  // ドラッグ行の中心がどの行の中心を越えたかで挿入位置を決める
+  const center=accDrag.rects[accDrag.startIdx].top+accDrag.h/2+dy;
+  let target=0;
+  accDrag.rows.forEach((r,i)=>{
+   if(i===accDrag.startIdx)return;
+   if(accDrag.rects[i].top+accDrag.rects[i].height/2<center)target++;
+  });
+  if(target!==accDrag.curIdx){
+   accDrag.curIdx=target;
+   accDrag.rows.forEach((r,i)=>{
+    if(r===accDrag.rowEl)return;
+    let shift=0;
+    if(accDrag.startIdx<target&&i>accDrag.startIdx&&i<=target)shift=-accDrag.h;
+    else if(accDrag.startIdx>target&&i<accDrag.startIdx&&i>=target)shift=accDrag.h;
+    r.style.transform=shift?"translateY("+shift+"px)":"";
+   });
+  }
+ };
+ const up=ev=>{
+  if(!accDrag||ev.pointerId!==accDrag.pointerId)return;
+  document.removeEventListener("pointermove",move);
+  document.removeEventListener("pointerup",up);
+  document.removeEventListener("pointercancel",up);
+  const startIdx=accDrag.startIdx,curIdx=accDrag.curIdx;
+  accDrag=null;
+  if(curIdx!==startIdx){
+   const moved=data.accounts.splice(startIdx,1)[0];
+   data.accounts.splice(curIdx,0,moved);
+   save();
+  }
+  render();
+ };
+ document.addEventListener("pointermove",move,{passive:false});
+ document.addEventListener("pointerup",up);
+ document.addEventListener("pointercancel",up);
 };
 function viewAccounts(){
  let assets=0,liab=0;
  const rows=data.accounts.map(a=>{
   const bal=accBalance(a);
   if(!a.excludeAsset){if(bal>=0)assets+=bal;else liab+=-bal}
-  return '<div class="row'+(accSort.on&&accSort.selId===a.id?" sel":"")+'" onclick="accRowTap(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
+  return '<div class="row" data-acc-id="'+a.id+'" onclick="accRowTap(\''+a.id+'\')"><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div>"+
   '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
-  (accSort.on?"":'<button class="acc-edit-btn" onclick="event.stopPropagation();openAccForm(\''+a.id+'\')">編集</button>')+
+  (accSort.on
+   ?'<div class="drag-handle" aria-label="ドラッグして並べ替え" onpointerdown="accDragStart(event,\''+a.id+'\')">'
+    +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
+    +'<path d="M4 7h16M4 12h16M4 17h16"/></svg></div>'
+   :'<button class="acc-edit-btn" onclick="event.stopPropagation();openAccForm(\''+a.id+'\')">編集</button>')+
   "</div>";
  }).join("");
- const sel=data.accounts.find(a=>a.id===accSort.selId);
- const idx=sel?data.accounts.indexOf(sel):-1;
- const sortBar=accSort.on?'<div class="sort-bar"><span class="nm">'+(sel?esc(sel.name):"動かすアカウントをタップ")+"</span>"+
-  '<button onclick="moveSelAcc(-1)"'+(!sel||idx<=0?" disabled":"")+' aria-label="前へ">◀</button>'+
-  '<button onclick="moveSelAcc(1)"'+(!sel||idx>=data.accounts.length-1?" disabled":"")+' aria-label="後へ">▶</button></div>':"";
+ const sortBar=accSort.on?'<div class="sort-bar"><span class="nm">右の三本線をドラッグして並べ替え</span></div>':"";
  return '<div class="hd"><button class="acc-sort-btn'+(accSort.on?" on":"")+'" onclick="toggleAccSort()">'+(accSort.on?"完了":"並べ替え")+'</button>'+
  '<div class="ttl">アカウント</div>'+
  '<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
  '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
- '<div class="sec">アカウント一覧</div>'+sortBar+'<div class="rows">'+rows+"</div>"+
+ '<div class="sec">アカウント一覧</div>'+sortBar+'<div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期: '+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
 window.openAccForm=id=>{
@@ -708,7 +765,6 @@ window.delAcc=id=>{
  rememberDeletedAccount(a); // 同期で復活しないよう削除済みとして記録
  data.accounts=data.accounts.filter(x=>x.id!==id);
  if(accDetailId===id)accDetailId=null;
- if(accSort.selId===id)accSort.selId=null;
  save();closeModal();view="accounts";render();toast("削除しました");
 };
 
