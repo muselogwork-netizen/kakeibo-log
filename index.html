@@ -30,20 +30,20 @@ input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .seg button{flex:1;padding:7px 14px;border-radius:999px;color:var(--mut);font-weight:600;white-space:nowrap}
 .seg button.on{background:var(--card2);color:var(--accent)}
 /* calendar */
-.cal-head{display:flex;align-items:center;justify-content:space-between;margin:6px 2px 10px}
-.cal-head .ym{font-size:19px;font-weight:600}
-.cal-head button{color:var(--mut);font-size:22px;padding:4px 10px}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 8px}
+.cal-head .ym{font-size:16px;font-weight:600;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.cal-head button{color:var(--mut);font-size:19px;font-weight:300;padding:2px 10px}
 .dow,.cal{display:grid;grid-template-columns:repeat(7,1fr)}
-.dow div{text-align:center;color:var(--mut);font-size:12px;padding:4px 0;border-bottom:1px solid var(--line)}
-.cal div{min-height:58px;padding:5px 2px 3px;text-align:center;border-bottom:1px solid #1c1c1e;position:relative;cursor:pointer}
-.cal .d{font-size:17px;font-weight:500}
+.dow div{text-align:center;color:var(--mut);font-size:10px;font-weight:500;letter-spacing:.18em;padding:3px 0 5px;border-bottom:1px solid var(--line)}
+.cal div{min-height:52px;padding:5px 1px 3px;text-align:center;border-bottom:1px solid #1c1c1e;position:relative;cursor:pointer}
+.cal .d{font-size:12.5px;font-weight:400;line-height:1.25;font-variant-numeric:tabular-nums}
 .cal .other .d{color:#48484a}
 .cal .sat .d{color:var(--green)} .cal .sun .d{color:var(--red)}
-.cal .today .d{background:var(--orange);color:#fff;border-radius:999px;padding:1px 9px}
+.cal .today .d{background:var(--orange);color:#fff;border-radius:999px;padding:0 7px;font-size:11px;font-weight:600}
 .cal .sel{background:#1c1c1e;border-radius:10px}
-.cal .amt{font-size:9.5px;line-height:1.35;display:block;white-space:nowrap;overflow:hidden}
-.cal .dot{width:5px;height:5px;border-radius:50%;background:var(--mut);margin:2px auto 0}
-.badge{display:inline-block;border-radius:4px;padding:0 4px;color:#fff;font-size:9.5px;font-weight:600}
+.cal .amt{font-size:8px;line-height:1.5;display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+.cal .dot{width:4px;height:4px;border-radius:50%;background:var(--mut);margin:2px auto 0}
+.badge{display:inline-block;border-radius:3px;padding:0 3px;color:#fff;font-size:8px;font-weight:500;letter-spacing:-.02em}
 .b-exp{background:#e5484d}.b-inc{background:#30a46c}.b-tra{background:#636366}.b-plan{background:#8e8e93;opacity:.75}
 /* list */
 .sec{color:var(--mut);font-weight:700;margin:18px 2px 8px;font-size:15px}
@@ -61,6 +61,14 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .row .amt-sub{color:var(--mut);font-size:13px;text-align:right;white-space:nowrap}
 .tag{font-size:11px;background:var(--card2);color:var(--mut);border-radius:6px;padding:1px 6px;margin-left:6px}
 .tag.warn{background:#4a3205;color:var(--orange)}
+/* day list (縦型・日別合計) */
+.day-card{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
+.day-head{display:flex;align-items:baseline;gap:6px;padding:9px 14px 7px;border-bottom:1px solid #2c2c2e}
+.day-head .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.day-head .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
+.day-head .dwd.sat{color:var(--green)} .day-head .dwd.sun{color:var(--red)}
+.day-head .dsum{color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.day-head .dtot{margin-left:auto;font-size:14.5px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 /* accounts */
 .big{text-align:center;font-size:34px;font-weight:700;color:var(--green);margin-top:14px}
 .big-sub{text-align:center;color:var(--mut);margin-bottom:16px}
@@ -114,7 +122,7 @@ const SUPABASE_KEY="sb_publishable_NQ2tl0IGjux7BMnPKPLO8A_YoTyB6Jp";
 const sb=(window.supabase)?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmt=n=>(n<0?"-":"")+Math.abs(Math.round(n)).toLocaleString("ja-JP");
+const fmt=n=>(n<0?"-￥":"￥")+Math.abs(Math.round(n)).toLocaleString("ja-JP");
 const uid=()=> "id_"+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const ymOf=d=>d.slice(0,7);
@@ -419,9 +427,29 @@ function viewHome(){
   '<div class="cal-head"><button onclick="moveMonth(\'home\',-1)">‹</button><div class="ym">'+y+"年"+m+'月</div>'+
   '<button onclick="moveMonth(\'home\',1)">›</button></div>'+cal;
  if(homeMode==="list"){
-  const txs=monthTx(curYM).slice().reverse();
-  h+='<div class="sec">収入:'+fmt(sums(monthTx(curYM)).inc)+"　支出:"+fmt(sums(monthTx(curYM)).exp)+"</div>"+
-     '<div class="rows">'+(txs.map(txRow).join("")||'<div class="empty">明細がありません</div>')+"</div>";
+  const ms=sums(monthTx(curYM));
+  h+='<div class="sec">収入:'+fmt(ms.inc)+"　支出:"+fmt(ms.exp)+"</div>";
+  let any=false;
+  for(let d=1;d<=days;d++){
+   const date=curYM+"-"+String(d).padStart(2,"0");
+   const txs=data.transactions.filter(t=>t.date===date);
+   if(!txs.length)continue;
+   any=true;
+   const ds=sums(txs),wdi=new Date(y,m-1,d).getDay();
+   const tra=txs.filter(t=>t.type==="transfer"||t.excluded)
+    .reduce((a,t)=>a+t.amount,0);
+   const parts=[];
+   if(ds.exp)parts.push("支出 "+fmt(ds.exp));
+   if(ds.inc)parts.push("収入 "+fmt(ds.inc));
+   if(tra)parts.push("振替 "+fmt(tra));
+   h+='<div class="day-card"><div class="day-head">'+
+    '<span class="dnum">'+d+'</span><span class="dwd'+(wdi===6?" sat":wdi===0?" sun":"")+'">'+
+    ["日","月","火","水","木","金","土"][wdi]+"</span>"+
+    '<span class="dsum">'+parts.join("　")+"</span>"+
+    '<span class="dtot '+(ds.net<0?"red":ds.net>0?"green":"mut")+'">'+fmt(ds.net)+"</span></div>"+
+    txs.map(txRow).join("")+"</div>";
+  }
+  if(!any)h+='<div class="rows"><div class="empty">明細がありません</div></div>';
   return h;
  }
  const exp=dayTx.filter(t=>t.type==="expense"),inc=dayTx.filter(t=>t.type==="income"),tra=dayTx.filter(t=>t.type==="transfer"||t.excluded);
@@ -483,7 +511,7 @@ function viewAccounts(){
  const ms=sums(monthTx(ymOf(todayStr())));
  return '<div class="hd"><span style="width:44px"></span><div class="ttl">アカウント</div>'+
  '<button class="circle" onclick="openAccForm()">＋</button></div>'+
- '<div class="big">¥'+fmt(assets-liab)+'</div><div class="big-sub">純資産</div>'+
+ '<div class="big">'+fmt(assets-liab)+'</div><div class="big-sub">純資産</div>'+
  '<div class="sum3"><div><div class="v green">'+fmt(assets)+'</div><div class="l">総資産</div></div>'+
  '<div><div class="v red">'+fmt(liab)+'</div><div class="l">負債</div></div>'+
  '<div><div class="v '+(ms.net<0?"red":"green")+'">'+fmt(ms.net)+'</div><div class="l">今月収支</div></div></div>'+
@@ -534,7 +562,7 @@ function viewAnalysis(){
   '<button class="'+(anaMode===v?"on":"")+'" onclick="anaMode=\''+v+'\';render()">'+l+"</button>").join("")+"</div>"+
  '<div class="cal-head"><button onclick="moveMonth(\'ana\',-1)">‹</button><div class="ym">'+label+'</div>'+
  '<button onclick="moveMonth(\'ana\',1)">›</button></div>'+
- '<div class="seg" style="margin-bottom:6px">'+[["expense","カテゴリ別支出"],["income","カテゴリ別収入"]].map(([v,l])=>
+ '<div class="seg" style="margin-bottom:6px">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
  if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
  h+='<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
