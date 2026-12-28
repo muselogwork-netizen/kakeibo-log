@@ -13,13 +13,14 @@
 :root{--bg:#000;--card:#1c1c1e;--card2:#2c2c2e;--ink:#fff;--mut:#98989f;--line:#38383a;
 --green:#30d158;--red:#ff453a;--blue:#0a84ff;--orange:#ff9f0a;--accent:#0a84ff;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;overflow-x:hidden}
+html,body{width:100%;max-width:100%;overflow-x:hidden}
 body{margin:0;min-height:calc(100lvh + 1px);background:var(--bg);color:var(--ink);
 font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,sans-serif;font-size:14px;line-height:1.5;
 padding-bottom:calc(86px + env(safe-area-inset-bottom))}
 button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
-.wrap{max-width:480px;margin:0 auto;padding:calc(10px + env(safe-area-inset-top)) 14px 14px}
+.wrap{width:100%;max-width:480px;margin:0 auto;overflow-x:hidden;padding:calc(10px + env(safe-area-inset-top)) 14px 14px}
 .mut{color:var(--mut)} .green{color:var(--green)} .red{color:var(--red)}
 /* header */
 .hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:2px 0 12px}
@@ -27,7 +28,7 @@ input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .pill{background:var(--card);border-radius:999px;padding:8px 16px;font-weight:600;font-size:14px}
 .circle{width:44px;height:44px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
 .seg{display:flex;background:var(--card);border-radius:999px;padding:4px}
-.seg button{flex:1;padding:7px 14px;border-radius:999px;color:var(--mut);font-weight:600;white-space:nowrap}
+.seg button{flex:1;min-width:0;padding:7px 14px;border-radius:999px;color:var(--mut);font-weight:600;white-space:nowrap}
 .seg button.on{background:var(--card2);color:var(--accent)}
 /* calendar */
 .cal-head{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 8px}
@@ -43,8 +44,8 @@ input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .cal .sel{background:#1c1c1e;border-radius:10px}
 .cal .amt{font-size:8px;line-height:1.5;display:block;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
 .cal .dot{width:4px;height:4px;border-radius:50%;background:var(--mut);margin:2px auto 0}
-.badge{display:inline-block;border-radius:3px;padding:0 3px;color:#fff;font-size:8px;font-weight:500;letter-spacing:-.02em}
-.b-exp{background:#e5484d}.b-inc{background:#30a46c}.b-tra{background:#636366}.b-plan{background:#8e8e93;opacity:.75}
+.badge{display:block;background:none;padding:0;font-size:8px;font-weight:500;letter-spacing:-.02em;line-height:1.5;white-space:nowrap;overflow:hidden}
+.b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--mut)}.b-plan{color:#8e8e93}
 /* list */
 .sec{color:var(--mut);font-weight:700;margin:18px 2px 8px;font-size:15px}
 .rows{background:var(--card);border-radius:14px;overflow:hidden}
@@ -63,7 +64,10 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .tag.warn{background:#4a3205;color:var(--orange)}
 /* day list (縦型・日別合計) */
 .day-card{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
-.day-head{display:flex;align-items:baseline;gap:6px;padding:9px 14px 7px;border-bottom:1px solid #2c2c2e}
+.day-head{display:flex;align-items:baseline;gap:6px;padding:11px 14px;cursor:pointer}
+.day-card.open .day-head{border-bottom:1px solid #2c2c2e;padding-bottom:7px}
+.day-head .chev{color:var(--mut);font-size:11px;flex:none;transition:transform .15s}
+.day-card.open .day-head .chev{transform:rotate(90deg)}
 .day-head .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
 .day-head .dwd{font-size:10.5px;color:var(--mut);font-weight:600}
 .day-head .dwd.sat{color:var(--green)} .day-head .dwd.sun{color:var(--red)}
@@ -92,18 +96,18 @@ border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rg
 /* form/modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:50;display:flex;align-items:flex-end}
 .sheet{background:#1c1c1e;width:100%;max-width:480px;margin:0 auto;border-radius:20px 20px 0 0;
-padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:92lvh;overflow:auto}
+padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:92lvh;overflow-y:auto;overflow-x:hidden}
 .sheet h2{margin:0 0 14px;font-size:17px;text-align:center}
-.field{margin-bottom:13px}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
-.field input,.field select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#000;outline:none}
+.field{margin-bottom:13px;min-width:0;max-width:100%}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
+.field input,.field select{width:100%;min-width:0;max-width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#000;outline:none}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;border-radius:999px;
 background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:10px}
 .btn-sub{background:var(--card2);color:var(--ink)}
 .btn-danger{background:none;color:var(--red);border:1px solid var(--line)}
 .btn:disabled{opacity:.55}
 .err{color:var(--red);font-size:13px;min-height:18px;margin:6px 0}
-.cat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
-.cat-cell{background:var(--card);border-radius:12px;padding:14px 2px 11px;text-align:center;cursor:pointer;border:2px solid transparent}
+.cat-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;width:100%;max-width:100%}
+.cat-cell{background:var(--card);border-radius:12px;padding:14px 2px 11px;text-align:center;cursor:pointer;border:2px solid transparent;min-width:0;overflow:hidden}
 .cat-cell.on{border-color:var(--accent)}
 .cat-cell .ic{font-size:26px;display:block;margin-bottom:5px}
 .cat-cell .nm{font-size:13.5px;font-weight:600}
@@ -112,6 +116,8 @@ background:var(--card2);color:var(--ink);padding:11px 18px;border-radius:999px;z
 .empty{color:var(--mut);text-align:center;padding:28px 0}
 .link-row{display:flex;justify-content:space-between;align-items:center;padding:15px 14px;border-bottom:1px solid #2c2c2e;cursor:pointer;font-size:16px}
 .link-row:last-child{border-bottom:0}
+input[type="date"]{-webkit-appearance:none;appearance:none;text-align:left}
+img,svg,table{max-width:100%}
 </style></head><body>
 <div id="app" class="wrap"></div>
 <div id="modal"></div><div id="toast"></div>
@@ -208,6 +214,8 @@ function defaultFixed(){return[
  {id:"fx_住民税",name:"住民税",amount:59000,day:null,date:"2027-02-01",type:"expense",categoryName:"税金",accountName:"PayPayカード",group:"none",overrides:{}},
 ]}
 let data=defaultData(), user=null, view="home", homeMode="cal";
+const openDays=new Set();
+window.toggleDay=d=>{openDays.has(d)?openDays.delete(d):openDays.add(d);render()};
 let curYM=ymOf(todayStr()), selDate=todayStr(), anaMode="month", anaYM=ymOf(todayStr()), anaKind="expense";
 let authMode="login";
 
@@ -394,10 +402,10 @@ window.moveMonth=(which,d)=>{
 function dayBadges(date,plans){
  const txs=data.transactions.filter(t=>t.date===date&&isCounted(t));
  const s=sums(txs);let h="";
- if(s.exp)h+='<span class="badge b-exp">'+fmt(s.exp)+"</span> ";
- if(s.inc)h+='<span class="badge b-inc">'+fmt(s.inc)+"</span> ";
+ if(s.exp)h+='<span class="badge b-exp">'+fmt(s.exp)+"</span>";
+ if(s.inc)h+='<span class="badge b-inc">'+fmt(s.inc)+"</span>";
  for(const p of plans.filter(p=>p.date===date&&!p.matchedTx))
-  h+='<span class="badge b-plan">'+fmt(p.amount)+"</span> ";
+  h+='<span class="badge b-plan">'+fmt(p.amount)+"</span>";
  return h;
 }
 function viewHome(){
@@ -442,12 +450,13 @@ function viewHome(){
    if(ds.exp)parts.push("支出 "+fmt(ds.exp));
    if(ds.inc)parts.push("収入 "+fmt(ds.inc));
    if(tra)parts.push("振替 "+fmt(tra));
-   h+='<div class="day-card"><div class="day-head">'+
+   const open=openDays.has(date);
+   h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
     '<span class="dnum">'+d+'</span><span class="dwd'+(wdi===6?" sat":wdi===0?" sun":"")+'">'+
     ["日","月","火","水","木","金","土"][wdi]+"</span>"+
     '<span class="dsum">'+parts.join("　")+"</span>"+
-    '<span class="dtot '+(ds.net<0?"red":ds.net>0?"green":"mut")+'">'+fmt(ds.net)+"</span></div>"+
-    txs.map(txRow).join("")+"</div>";
+    '<span class="dtot '+(ds.net<0?"red":ds.net>0?"green":"mut")+'">'+fmt(ds.net)+'</span><span class="chev">›</span></div>'+
+    (open?txs.map(txRow).join(""):"")+"</div>";
   }
   if(!any)h+='<div class="rows"><div class="empty">明細がありません</div></div>';
   return h;
