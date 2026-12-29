@@ -481,7 +481,57 @@ function rememberDeletedAccount(a){if(!Array.isArray(data.deletedAccounts))data.
 function forgetDeletedAccount(name){if(!Array.isArray(data.deletedAccounts))return;
  data.deletedAccounts=data.deletedAccounts.filter(d=>typeof d==="string"?d!==name:
   d&&d.name!==name&&!(d.meNames||[]).includes(name))}
+/* 「未対応金融機関」はME側で金融機関名が取れなかった明細の受け皿名
+   （例: 金融機関名「未対応金融機関」・口座名「財布」の現金手入力）。
+   アカウントとしては不要なので、読み込み・同期のたびに自動で消し、
+   削除済みとして記録して復活させない。明細は口座名（subAccountName）が
+   既存アカウントと一致すればそのアカウントに紐付け直し、
+   一致しなければアカウント未設定（名前だけ保持）で残す */
+const UNSUPPORTED_ACC="未対応金融機関";
+function purgeUnsupportedAccount(){
+ if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
+ if(!Array.isArray(data.accounts))data.accounts=[];
+ const targets=data.accounts.filter(a=>a.name===UNSUPPORTED_ACC);
+ const removedIds=new Set(targets.map(a=>a.id));
+ const meNames=new Set([UNSUPPORTED_ACC]);
+ for(const d of data.deletedAccounts)
+  if(d&&typeof d!=="string"&&d.name===UNSUPPORTED_ACC)for(const n of d.meNames||[])meNames.add(n);
+ for(const a of targets)for(const n of a.meNames||[])meNames.add(n);
+ const hadTombstone=data.deletedAccounts.some(d=>d===UNSUPPORTED_ACC||(d&&d.name===UNSUPPORTED_ACC));
+ data.deletedAccounts=data.deletedAccounts.filter(d=>d!==UNSUPPORTED_ACC&&!(d&&d.name===UNSUPPORTED_ACC));
+ data.deletedAccounts.push({name:UNSUPPORTED_ACC,meNames:[...meNames]});
+ let changed=!hadTombstone||targets.length>0;
+ data.accounts=data.accounts.filter(a=>!removedIds.has(a.id));
+ for(const a of data.accounts){ // 名前を変えて使っているアカウントは消さない（同期名だけ外す）
+  if((a.meNames||[]).includes(UNSUPPORTED_ACC)){a.meNames=a.meNames.filter(n=>n!==UNSUPPORTED_ACC);changed=true}
+ }
+ for(const t of data.transactions||[]){
+  if(removedIds.has(t.accountId)){t.accountId=null;changed=true}
+  if(removedIds.has(t.toAccountId)){t.toAccountId=null;changed=true}
+  // 口座名が既存アカウントと一致する明細は、そのアカウントに紐付け直す
+  if(t.accountName===UNSUPPORTED_ACC&&!accById(t.accountId)&&t.subAccountName){
+   const a=accByName(t.subAccountName);
+   if(a&&a.name!==UNSUPPORTED_ACC){t.accountId=a.id;t.accountName=a.name;changed=true}
+  }
+  if(t.toAccountName===UNSUPPORTED_ACC&&!accById(t.toAccountId)&&t.toSubAccountName){
+   const a=accByName(t.toSubAccountName);
+   if(a&&a.name!==UNSUPPORTED_ACC){t.toAccountId=a.id;t.toAccountName=a.name;changed=true}
+  }
+ }
+ return changed;
+}
+/* 同期明細のアカウント解決。「未対応金融機関」はアカウントを作らず、
+   口座名（subAccountName）が既存アカウントと一致する時だけそこに紐付ける */
+function resolveSyncAccount(accountName,subAccountName){
+ if(accountName===UNSUPPORTED_ACC){
+  if(!subAccountName||subAccountName===UNSUPPORTED_ACC)return null;
+  const a=accByName(subAccountName);
+  return a&&a.name!==UNSUPPORTED_ACC?a:null;
+ }
+ return ensureAccount(accountName);
+}
 function ensureAccount(name){
+ if(name===UNSUPPORTED_ACC)return null; // 同期取り込みでも作らない
  let a=accByName(name); if(a)return a;
  if(isDeletedAccount(name))return null; // 削除済みアカウントは同期で復活させない
  a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,meNames:[name],initialBalance:0,meBalance:null};
@@ -682,10 +732,13 @@ function plansWithStatus(ym){
 
 /* ---------- sync / seed merge ---------- */
 function mergeSync(sync){
+ purgeUnsupportedAccount();
  let added=0,updated=0;
  const byMe=new Map(data.transactions.filter(t=>t.meId).map(t=>[t.meId,t]));
  for(const s of sync.transactions||[]){
-  const acc=ensureAccount(s.accountName);
+  const acc=resolveSyncAccount(s.accountName,s.subAccountName);
+  // 「未対応金融機関」で口座名が一致した明細は、紐付け先のアカウント名で持つ
+  const accName=acc&&s.accountName===UNSUPPORTED_ACC?acc.name:s.accountName;
   const learned=data.descMap[s.memo];
   const catName=(s.type==="transfer"||s.excluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
@@ -693,11 +746,18 @@ function mergeSync(sync){
   if(ex){
    if(!ex.edited){ // 手で直したものは上書きしない
     ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
-    if(cat)ex.categoryId=cat.id; if(acc)ex.accountId=acc.id; ex.accountName=s.accountName; ex.memo=s.memo; updated++;
+    if(cat)ex.categoryId=cat.id; ex.accountId=acc?acc.id:null; ex.accountName=accName;
+    ex.subAccountName=s.subAccountName||null; ex.memo=s.memo; updated++;
+   }else if(s.accountName===UNSUPPORTED_ACC&&acc&&(!ex.accountId||ex.accountName===UNSUPPORTED_ACC)){
+    // 手修正済みでも、アカウント未設定の「未対応金融機関」明細だけは口座名で紐付け直す
+    ex.accountId=acc.id;ex.accountName=acc.name;ex.subAccountName=s.subAccountName||null;updated++;
+   }else if(!ex.subAccountName&&s.subAccountName){
+    ex.subAccountName=s.subAccountName; // 次回以降の紐付け直し用に口座名だけ控える
    }
   }else{
    data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:s.type,amount:s.amount,
-    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:s.accountName,memo:s.memo,
+    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:accName,
+    subAccountName:s.subAccountName||null,memo:s.memo,
     source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:s.excluded,edited:false});
    added++;
   }
@@ -784,8 +844,10 @@ async function loadData(){
   data.budget=defaultBudget();
  if(!data.budget.yearly||typeof data.budget.yearly!=="object")data.budget.yearly={};
  if(typeof data.budget.excludeFixed!=="boolean")data.budget.excludeFixed=false;
+ const purgedUnsupported=purgeUnsupportedAccount();
  data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
  migrateCatIcons();migrateAccIcons();
+ if(purgedUnsupported)save(); // 消した状態を保存して次回も復活させない
  await autoSync(true); // 起動・ログイン完了時に自動で取り込む
 }
 
