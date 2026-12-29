@@ -301,7 +301,8 @@ button.acc-form-row{width:100%;text-align:left}
 .budget-sum .lb{color:var(--ink);font-size:15px;font-weight:600}
 .budget-sum .v{text-align:right;font-size:20px;font-weight:700;white-space:nowrap}
 .budget-cat-head{display:flex;justify-content:space-between;align-items:baseline;color:var(--mut);font-weight:700;margin:16px 2px 6px;font-size:14px;font-variant-numeric:tabular-nums}
-.budget-row{display:flex;gap:12px;padding:13px 2px;border-bottom:1px solid #2c2c2e;cursor:pointer}
+.budget-row{display:flex;gap:12px;padding:13px 2px;border-bottom:1px solid #2c2c2e;align-items:center}
+.budget-sum .v.tap{cursor:pointer}
 .budget-row .ic{width:34px;flex:none;display:flex;align-items:flex-start;justify-content:center;color:#fff;padding-top:2px}
 .budget-row .ic svg{width:26px;height:26px;display:block}
 .budget-row .main{flex:1;min-width:0}
@@ -309,8 +310,7 @@ button.acc-form-row{width:100%;text-align:left}
 .budget-row .name{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .budget-row .amt{font-size:17px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 .budget-bar{height:4px;border-radius:999px;background:#38383a;margin:8px 0 7px;overflow:hidden}
-.budget-bar i{display:block;height:100%;border-radius:999px;background:var(--green)}
-.budget-bar i.over{background:var(--red)}
+.budget-bar i{display:block;height:100%;border-radius:999px;background:var(--red)}
 .budget-row .line2{display:flex;justify-content:space-between;gap:10px;color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .budget-foot{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;border-top:1px solid var(--line);margin-top:18px;padding:16px 0 6px}
 .budget-foot .v{font-size:20px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}
@@ -447,9 +447,20 @@ function defaultData(){return{
  transactions:[], fixed:defaultFixed(), fixedTransfers:[], budget:defaultBudget(),
  descMap:{}, catMap:{}, lastSync:null, seeded:false, deletedAccounts:[]
 }}
-/* 予算の初期値（毎日家計簿のカテゴリ別金額）。既に予算データがあれば上書きしない。
-   yearly はカテゴリ別の上書き値で、無ければ月間×12 */
-function defaultBudget(){return{monthly:{"外食":20000,"食費":25000,"通勤費":10000,"交通費":3000,"健康美容":10000,"趣味娯楽":30000},yearly:{},excludeFixed:false}}
+/* 予算は月の合計額のみ。初期値は旧カテゴリ別予算の合計 */
+function defaultBudget(){return{monthlyAmount:20000+25000+10000+3000+10000+30000,excludeFixed:false}}
+/* 旧形式（カテゴリ別 monthly/yearly）から月の予算額へ引き継ぐ */
+function normalizeBudget(){
+ if(!data.budget||typeof data.budget!=="object")data.budget=defaultBudget();
+ const b=data.budget;
+ if(typeof b.monthlyAmount!=="number"||!isFinite(b.monthlyAmount)){
+  const old=b.monthly&&typeof b.monthly==="object"?Object.values(b.monthly).reduce((s,v)=>s+(Number(v)||0),0):0;
+  b.monthlyAmount=old>0?old:defaultBudget().monthlyAmount;
+ }
+ delete b.monthly;delete b.yearly;
+ if(typeof b.excludeFixed!=="boolean")b.excludeFixed=false;
+ return b;
+}
 function fx(name,amount,day,cat,acc){return{id:"fx_"+name,name,amount,day,type:"expense",categoryName:cat,accountName:acc,group:"monthly",overrides:{}}}
 function defaultFixed(){return[
  fx("iCloud",180,7,"日用品","三井住友カード"),
@@ -870,10 +881,7 @@ async function loadData(){
  if(loaded&&loaded.version)data=Object.assign(defaultData(),loaded);
  if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
  if(!Array.isArray(data.fixedTransfers))data.fixedTransfers=[];
- if(!data.budget||typeof data.budget!=="object"||!data.budget.monthly||typeof data.budget.monthly!=="object")
-  data.budget=defaultBudget();
- if(!data.budget.yearly||typeof data.budget.yearly!=="object")data.budget.yearly={};
- if(typeof data.budget.excludeFixed!=="boolean")data.budget.excludeFixed=false;
+ normalizeBudget();
  const purgedUnsupported=purgeUnsupportedAccount();
  data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
  migrateCatIcons();migrateAccIcons();
@@ -1623,21 +1631,10 @@ function viewFixedTransfers(){
 }
 
 /* ---------- budget ---------- */
-let budgetYM=ymOf(todayStr()),budgetMode="month"; // "month"|"year"
-function budgetAmount(catName,mode){
- const b=data.budget||defaultBudget();
- const m=Number((b.monthly||{})[catName])||0;
- if(mode==="year"){
-  const y=(b.yearly||{})[catName];
-  return y!=null?Number(y)||0:m*12;
- }
- return m;
-}
+let budgetYM=ymOf(todayStr());
 window.moveBudgetMonth=d=>{budgetYM=shiftYM(budgetYM,d);render()};
-window.setBudgetMode=m=>{budgetMode=m;render()};
 window.setBudgetExcludeFixed=on=>{
- if(!data.budget||typeof data.budget!=="object")data.budget=defaultBudget();
- data.budget.excludeFixed=!!on;save();render();
+ normalizeBudget().excludeFixed=!!on;save();render();
 };
 /* 固定支出の予定と照合できた実績明細のID集合。
    月またぎの引き落とし（前月分が当月・翌月分が当月に来る等）も拾うため前後の月も見る。
@@ -1650,16 +1647,12 @@ function fixedExpenseTxIds(yms){
 }
 function viewBudget(){
  const[y,m]=budgetYM.split("-").map(Number);
- const isYear=budgetMode==="year";
  const today=todayStr();
  // 期間と支出実績（振替・固定予定は含めない）
  const excludeFixed=!!(data.budget&&data.budget.excludeFixed);
- let txs=data.transactions.filter(t=>isCounted(t)&&t.type==="expense"&&
-  (isYear?t.date.slice(0,4)===String(y):ymOf(t.date)===budgetYM));
+ let txs=data.transactions.filter(t=>isCounted(t)&&t.type==="expense"&&ymOf(t.date)===budgetYM);
  if(excludeFixed){ // 固定支出に対応する実績を予算の支出から外す
-  const yms=isYear
-   ?Array.from({length:14},(_,i)=>shiftYM(y+"-01",i-1))
-   :[shiftYM(budgetYM,-1),budgetYM,shiftYM(budgetYM,1)];
+  const yms=[shiftYM(budgetYM,-1),budgetYM,shiftYM(budgetYM,1)];
   const exIds=fixedExpenseTxIds(yms);
   txs=txs.filter(t=>!exIds.has(t.id));
  }
@@ -1667,26 +1660,15 @@ function viewBudget(){
  for(const t of txs){const k=txCategoryName(t);spentByCat[k]=(spentByCat[k]||0)+t.amount}
  const spent=txs.reduce((s,t)=>s+t.amount,0);
  const cats=data.categories.expense;
- const budgetTotal=cats.reduce((s,c)=>s+budgetAmount(c.name,budgetMode),0);
+ const budgetTotal=normalizeBudget().monthlyAmount;
  const remain=budgetTotal-spent;
  const pct=budgetTotal?remain/budgetTotal*100:null;
  // 残り日数・経過日数
  let remainDays,elapsedDays;
- if(isYear){
-  const leap=(y%4===0&&y%100!==0)||y%400===0,totalDays=leap?366:365;
-  if(y<Number(today.slice(0,4))){remainDays=0;elapsedDays=totalDays}
-  else if(y>Number(today.slice(0,4))){remainDays=totalDays;elapsedDays=0}
-  else{
-   const start=new Date(y,0,1),now=new Date(today+"T00:00:00");
-   elapsedDays=Math.floor((now-start)/864e5)+1;
-   remainDays=totalDays-elapsedDays+1;
-  }
- }else{
-  const dim=daysInMonth(y,m);
-  if(budgetYM<ymOf(today)){remainDays=0;elapsedDays=dim}
-  else if(budgetYM>ymOf(today)){remainDays=dim;elapsedDays=0}
-  else{elapsedDays=Number(today.slice(8,10));remainDays=dim-elapsedDays+1}
- }
+ const dim=daysInMonth(y,m);
+ if(budgetYM<ymOf(today)){remainDays=0;elapsedDays=dim}
+ else if(budgetYM>ymOf(today)){remainDays=dim;elapsedDays=0}
+ else{elapsedDays=Number(today.slice(8,10));remainDays=dim-elapsedDays+1}
  const perDay=remainDays>0?remain/remainDays:null;
  const spentPerDay=elapsedDays>0?spent/elapsedDays:0;
  // 円グラフ（残り％）
@@ -1698,50 +1680,45 @@ function viewBudget(){
   '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="'+ringColor+'" stroke-width="7" stroke-linecap="round"'+
   ' stroke-dasharray="'+(C*frac).toFixed(1)+" "+C.toFixed(1)+'"/></svg>'+
   '<div class="pct'+(remain<0?" red":"")+'">'+(pct==null?"--":Math.round(pct)+"%")+"</div></div>";
- const rows=cats.map(c=>{
-  const b=budgetAmount(c.name,budgetMode),s=spentByCat[c.name]||0,r=b-s;
-  const rp=b?r/b*100:null;
-  const w=b?Math.max(0,Math.min(100,rp)):0;
-  return '<div class="budget-row" onclick="openBudgetEdit(\''+c.id+'\')">'+
-   '<div class="ic">'+catIcon(c)+'</div><div class="main">'+
-   '<div class="line1"><span class="name">'+esc(c.name)+'</span><span class="amt">'+fmt(b)+"</span></div>"+
-   '<div class="budget-bar"><i class="'+(r<0?"over":"")+'" style="width:'+w.toFixed(1)+'%"></i></div>'+
-   '<div class="line2"><span>残り：<span class="'+(r<0?"red":"")+'">'+fmt(r)+
-   (rp==null?"":" ("+Math.round(rp)+"%)")+'</span></span><span>支出：'+fmt(s)+"</span></div>"+
-   "</div></div>";
- }).join("");
+ const catNames=new Set(cats.map(c=>c.name));
+ const spentRows=cats.map(c=>({name:c.name,icon:catIcon(c),spent:spentByCat[c.name]||0}))
+  .concat(Object.keys(spentByCat).filter(n=>!catNames.has(n)).map(n=>({name:n,icon:catIcon({name:n}),spent:spentByCat[n]})))
+  .filter(r=>r.spent>0).sort((a,b)=>b.spent-a.spent);
+ const rows=spentRows.length?spentRows.map(r=>{
+  const share=budgetTotal?r.spent/budgetTotal*100:null;
+  const w=share==null?0:Math.max(0,Math.min(100,share));
+  return '<div class="budget-row"><div class="ic">'+r.icon+'</div><div class="main">'+
+  '<div class="line1"><span class="name">'+esc(r.name)+'</span><span class="amt red">'+fmt(r.spent)+"</span></div>"+
+  '<div class="budget-bar"><i style="width:'+w.toFixed(1)+'%"></i></div>'+
+  '<div class="line2"><span>月の予算の'+(share==null?"--":Math.round(share)+"%")+"</span></div>"+
+  "</div></div>"}).join("")
+  :'<div class="empty">この月の支出はまだありません</div>';
  return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">予算</div>'+syncBtnHTML()+'</div>'+
- '<div class="seg" style="margin-bottom:12px">'+[["month","月間予算"],["year","年間予算"]].map(([v,l])=>
-  '<button class="'+(budgetMode===v?"on":"")+'" onclick="setBudgetMode(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
  '<div class="cal-head"><button onclick="moveBudgetMonth(-1)">‹</button><div class="ym">'+
- (isYear?y+"年":y+"年"+m+"月")+'</div>'+
+ y+"年"+m+"月"+'</div>'+
  '<button onclick="moveBudgetMonth(1)">›</button></div>'+
  '<div class="acc-form-card" style="margin:4px 0 8px"><div class="acc-form-row"><span class="lb">固定支出を入れない</span>'+
  '<label class="switch"><input type="checkbox"'+(excludeFixed?" checked":"")+
  ' onchange="setBudgetExcludeFixed(this.checked)"><span class="tr"></span></label></div></div>'+
  '<div class="budget-top">'+ring+
  '<div class="budget-sum">'+
- '<span class="lb">予算</span><span class="v">'+fmt(budgetTotal)+"</span>"+
+ '<span class="lb">予算</span><span class="v tap" onclick="openBudgetEdit()">'+fmt(budgetTotal)+' <span class="mut" style="font-size:14px">›</span></span>'+
  '<span class="lb">支出</span><span class="v red">'+fmt(spent)+"</span>"+
  '<span class="lb">残り</span><span class="v '+(remain<0?"red":"green")+'">'+fmt(remain)+"</span>"+
  "</div></div>"+
- '<div class="budget-cat-head"><span>カテゴリ別</span><span>合計：'+fmt(budgetTotal)+"</span></div>"+
+ '<div class="budget-cat-head"><span>カテゴリ別支出</span><span>合計：'+fmt(spent)+"</span></div>"+
  '<div>'+rows+"</div>"+
- '<p class="acc-form-note" style="margin-top:10px">カテゴリをタップすると予算額を変更できるよ。年間予算は月間×12が基本で、カテゴリ別に変えた分はその額が優先される。</p>'+
+ '<p class="acc-form-note" style="margin-top:10px">予算の金額をタップすると月の予算を変更できるよ。</p>'+
  '<div class="budget-foot">'+
  '<div><div class="v">'+remainDays+'</div><div class="l">残り日数</div></div>'+
  '<div><div class="v '+(perDay!=null&&perDay<0?"red":"green")+'">'+(perDay==null?"--":fmt(perDay))+'</div><div class="l">残り予算/日</div></div>'+
  '<div><div class="v red">'+fmt(spentPerDay)+'</div><div class="l">支出実績/日</div></div>'+
  "</div>";
 }
-let budgetEditCat=null;
-window.openBudgetEdit=catId=>{
- const cat=catById(catId);if(!cat)return;
- const catName=cat.name;
- budgetEditCat=catName;
- const cur=budgetAmount(catName,budgetMode);
+window.openBudgetEdit=()=>{
+ const cur=normalizeBudget().monthlyAmount;
  $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
- '<h2>'+esc(catName)+'の'+(budgetMode==="year"?"年間":"月間")+'予算</h2>'+
+ '<h2>月の予算</h2>'+
  '<div class="field"><label>予算額</label><input id="budgetAmt" type="number" inputmode="numeric" value="'+cur+'"></div>'+
  '<button class="btn" onclick="saveBudgetEdit()">保存</button>'+
  '<button class="btn btn-sub" onclick="closeModal()">キャンセル</button>'+
@@ -1749,14 +1726,9 @@ window.openBudgetEdit=catId=>{
  const inp=$("#budgetAmt");if(inp){inp.focus();inp.select&&inp.select()}
 };
 window.saveBudgetEdit=()=>{
- if(!budgetEditCat)return;
  const v=Math.max(0,Math.abs(Number(($("#budgetAmt")||{}).value)||0));
- if(!data.budget||typeof data.budget!=="object")data.budget=defaultBudget();
- if(!data.budget.monthly)data.budget.monthly={};
- if(!data.budget.yearly)data.budget.yearly={};
- if(budgetMode==="year")data.budget.yearly[budgetEditCat]=v;
- else data.budget.monthly[budgetEditCat]=v;
- budgetEditCat=null;save();closeModal();render();toast("保存しました");
+ normalizeBudget().monthlyAmount=v;
+ save();closeModal();render();toast("保存しました");
 };
 window.manualSync=async btn=>{
  if(syncing)return;
@@ -2537,12 +2509,6 @@ window.saveCatName=id=>{
   for(const t of data.transactions)if(t.categoryId===id)t.categoryName=name;
   for(const f of data.fixed)if(f.categoryName===old&&(f.type||"expense")===catMgr.kind)f.categoryName=name;
   for(const k of Object.keys(data.descMap))if(data.descMap[k]===old)data.descMap[k]=name;
-  if(catMgr.kind==="expense"&&data.budget){
-   for(const mode of["monthly","yearly"]){
-    const m=data.budget[mode];
-    if(m&&old in m){m[name]=m[old];delete m[old]}
-   }
-  }
  }
  save();renderCatManager();toast("保存しました");
 };
