@@ -251,6 +251,14 @@ img,svg,table{max-width:100%}
 .acc-swipe-actions .sw-del{background:var(--red)}
 .rows.sorting .acc-swipe{overflow:visible} /* 並べ替えドラッグが切り取られないように */
 .rows.sorting .acc-swipe .row{touch-action:auto}
+/* アカウント一覧の資産非計上スイッチ（行の右端） */
+.acc-swipe .row{gap:10px}
+.acc-ex-toggle{flex:none;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
+.acc-ex-toggle .lb{font-size:9.5px;color:var(--mut);white-space:nowrap;line-height:1}
+.acc-ex-toggle .switch{margin-left:0;width:44px;height:27px}
+.acc-ex-toggle .switch .tr::after{width:23px;height:23px}
+.acc-ex-toggle .switch input:checked + .tr::after{transform:translateX(17px)}
+.row.acc-excluded .ic,.row.acc-excluded .main,.row.acc-excluded .amt{opacity:.45}
 /* アカウント追加・編集（毎日家計簿風カード行） */
 .acc-form-top{display:flex;align-items:center;gap:10px;margin:4px 0 18px}
 .acc-form-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0}
@@ -1090,6 +1098,14 @@ function accBalance(a){
 }
 let accSort={on:false};
 window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
+/* アカウント一覧から資産非計上を切り替え（保存して純資産・総資産へ即反映） */
+window.toggleAccExclude=(id,on)=>{
+ const a=accById(id);if(!a)return;
+ a.excludeAsset=!!on;
+ accSwipe.openId=null;
+ save();render();
+ toast(on?"資産非計上にしました":"資産に計上します");
+};
 window.accRowTap=id=>{
  if(accSort.on)return; // 並べ替え中は右の≡ドラッグのみ
  if(Date.now()<accSwipe.suppressUntil)return; // スワイプ直後のタップは無効
@@ -1111,6 +1127,7 @@ function closeAccSwipe(){
 }
 window.accSwipeStart=(e,id)=>{
  if(accSort.on||accSwipe.drag)return;
+ if(e.target&&e.target.closest&&e.target.closest(".acc-ex-toggle"))return; // 資産非計上スイッチ上ではスワイプ開始しない
  if(e.pointerType==="mouse"&&e.button!==0)return;
  if(accSwipe.openId&&accSwipe.openId!==id)closeAccSwipe();
  accSwipe.drag={id,startX:e.clientX,startY:e.clientY,dx:0,
@@ -1210,12 +1227,16 @@ function viewAccounts(){
    :'<div class="acc-swipe-actions">'+
     '<button class="sw-edit" onclick="openAccForm(\''+a.id+'\')">編集</button>'+
     '<button class="sw-del" onclick="delAcc(\''+a.id+'\')">削除</button></div>')+
-  '<div class="row" data-acc-id="'+a.id+'" onclick="accRowTap(\''+a.id+'\')"'+
+  '<div class="row'+(a.excludeAsset?" acc-excluded":"")+'" data-acc-id="'+a.id+'" onclick="accRowTap(\''+a.id+'\')"'+
   (accSort.on?"":' onpointerdown="accSwipeStart(event,\''+a.id+'\')"')+
   '><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div>"+
   '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
+  '<label class="acc-ex-toggle" title="資産非計上" onclick="event.stopPropagation()" onpointerdown="event.stopPropagation()">'+
+  '<span class="lb">資産非計上</span><span class="switch">'+
+  '<input type="checkbox" aria-label="'+esc(a.name)+'を資産非計上にする"'+(a.excludeAsset?" checked":"")+
+  ' onchange="toggleAccExclude(\''+a.id+'\',this.checked)"><span class="tr"></span></span></label>'+
   (accSort.on
    ?'<div class="drag-handle" aria-label="ドラッグして並べ替え" onpointerdown="accDragStart(event,\''+a.id+'\')">'
     +'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">'
