@@ -270,8 +270,7 @@ img,svg,table{max-width:100%}
 .cat-grid.mgr .cat-cell{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .cat-cell.cat-dragging{position:relative;z-index:6;background:var(--card2);box-shadow:0 10px 26px rgba(0,0,0,.65);cursor:grabbing}
 /* 固定収支の編集（毎日家計簿風カード行） */
-.fx-title{width:100%;background:none;border:0;outline:none;font-size:16px!important;padding:14px 0 12px;min-width:0}
-.fx-title::placeholder,.fx-amt::placeholder{color:var(--mut)}
+.fx-amt::placeholder{color:var(--mut)}
 .fx-amt{margin-left:auto;min-width:0;flex:1;text-align:right;background:none;border:0;outline:none;font-size:16px!important}
 .fx-row-val{margin-left:auto;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fx-date-row{position:relative}
@@ -1818,7 +1817,8 @@ function renderFixedForm(){
  '<button class="entry-save-top" onclick="saveFixed()">保存</button></div>'+
  (f.ym?'<p class="fx-note">'+esc(f.ym)+'分だけ変更します（金額・日付・停止）。全体を変える時は固定収支の一覧から開いてね。</p>':"")+
  '<div class="acc-form-card">'+
- '<input class="fx-title" id="fxName" type="text" placeholder="タイトル 例：家賃" value="'+esc(f.name)+'"'+(f.ym?" disabled":"")+'>'+
+ '<div class="acc-form-row"><span class="lb">名前</span>'+
+ '<input id="fxName" type="text" placeholder="例：家賃" value="'+esc(f.name)+'"'+(f.ym?" disabled":"")+'></div>'+
  '<div class="acc-form-row"><span class="lb">金額</span>'+
  '<input class="fx-amt" id="fxAmt" type="number" inputmode="numeric" placeholder="金額 例：80,000" value="'+esc(f.amount)+'"></div>'+
  '<button class="acc-form-row'+dis+'" onclick="openFxCatPicker()"><span class="lb">カテゴリ</span>'+
@@ -1985,7 +1985,7 @@ window.saveFixed=()=>{
  const name=(f.name||"").trim(),amount=Math.abs(Number(f.amount)||0);
  const err=$("#fxErr");
  const fail=msg=>{if(err)err.textContent=msg;else toast(msg)};
- if(!name||!amount){fail("タイトルと金額を入力してね。");return}
+ if(!name||!amount){fail("名前と金額を入力してね。");return}
  if(!f.categoryName){fail("カテゴリを選んでね。");return}
  if(!f.accountName){fail("アカウントを選んでね。");return}
  if(!f.startDate){fail("開始日を選んでね。");return}
@@ -2080,7 +2080,8 @@ function renderFixedTransferForm(){
  '<div class="seg"><button class="on">振替</button></div>'+
  '<button class="entry-save-top" onclick="saveFixedTransfer()">保存</button></div>'+
  '<div class="acc-form-card">'+
- '<input class="fx-title" id="ftName" type="text" placeholder="タイトル 例：カード引き落とし" value="'+esc(f.name)+'">'+
+ '<div class="acc-form-row"><span class="lb">名前</span>'+
+ '<input id="ftName" type="text" placeholder="例：カード引き落とし" value="'+esc(f.name)+'"></div>'+
  '<div class="acc-form-row"><span class="lb">金額</span>'+
  '<input class="fx-amt" id="ftAmt" type="number" inputmode="numeric" placeholder="金額 例：80,000" value="'+esc(f.amount)+'"></div>'+
  '<button class="acc-form-row" onclick="openFtAccPicker(\'from\')"><span class="lb">振替元アカウント</span>'+
@@ -2199,7 +2200,7 @@ window.saveFixedTransfer=()=>{
  const name=(f.name||"").trim(),amount=Math.abs(Number(f.amount)||0);
  const err=$("#ftErr");
  const fail=msg=>{if(err)err.textContent=msg;else toast(msg)};
- if(!name||!amount){fail("タイトルと金額を入力してね。");return}
+ if(!name||!amount){fail("名前と金額を入力してね。");return}
  if(!f.fromAccountName){fail("振替元アカウントを選んでね。");return}
  if(!f.toAccountName){fail("振替先アカウントを選んでね。");return}
  if(f.fromAccountName===f.toAccountName){fail("振替元と振替先が同じだよ。");return}
