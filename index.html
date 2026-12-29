@@ -165,6 +165,10 @@ img,svg,table{max-width:100%}
 .entry-btns button{flex:1;height:46px;border-radius:999px;background:var(--card2);font-weight:500;font-size:15px}
 .entry-btns button.primary{background:var(--accent);color:#fff}
 .entry-btns button.danger{color:var(--red)}
+/* 新規追加でもタブバー表示: 保存バーはタブバーの上 */
+.tx-modal .entry-sheet{padding-bottom:calc(152px + env(safe-area-inset-bottom)*.3)}
+.tx-modal .entry-btns{bottom:calc(80px + env(safe-area-inset-bottom)*.25)}
+.tx-modal .nav{z-index:56}
 .picker-head{display:flex;align-items:center;gap:10px;margin:6px 0 22px}
 .picker-head .ttl{flex:1;text-align:center;font-size:15px;font-weight:600}
 
@@ -810,11 +814,14 @@ function render(){
  else if(view==="accDetail")html=viewAccDetail();
  else if(view==="accMonth")html=viewAccMonth();
  if(view==="accDetail"||view==="accMonth"){$("#app").innerHTML=html;return}
- html+='<nav class="nav">'+NAV.map(([v,ic,lb])=>
-  '<button class="'+(view===v||(v==="settings"&&(view==="fixed"||view==="fixedTransfer"||view==="budget"))?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
+ html+=navHTML(view);
  $("#app").innerHTML=html;
 }
-window.go=v=>{if(v==="add"){openTxForm();return}view=v;render();window.scrollTo(0,0)};
+function navHTML(active){
+ return '<nav class="nav">'+NAV.map(([v,ic,lb])=>
+  '<button class="'+(active===v||(v==="settings"&&(active==="fixed"||active==="fixedTransfer"||active==="budget"))?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
+}
+window.go=v=>{closeModal();if(v==="add"){openTxForm();return}view=v;render();window.scrollTo(0,0)};
 window.moveMonth=(which,d)=>{
  const shift=ym=>{let[y,m]=ym.split("-").map(Number);m+=d;if(m<1){m=12;y--}if(m>12){m=1;y++}
   return y+"-"+String(m).padStart(2,"0")};
@@ -1639,7 +1646,7 @@ function renderTxForm(){
   rows+='<button class="entry-row" onclick="openAccPicker(\'from\')"><span class="ic">'+accIcon(acc)+'</span><span class="lb">アカウント</span>'+
    '<span class="val">'+esc(acc?acc.name:"選択")+'</span><span class="chev">›</span></button>';
  }
- $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
+ $("#modal").innerHTML='<div class="modal entry-modal tx-modal"><div class="entry-sheet">'+
  '<div class="entry-top"><button class="entry-x" onclick="closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"],["transfer","振替"]].map(([v,l])=>
   '<button class="'+(f.type===v?"on":"")+'" data-ft="'+v+'" onclick="setFormType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
@@ -1653,6 +1660,7 @@ function renderTxForm(){
  '<div class="entry-btns"><button class="primary" onclick="saveTx(false)">保存</button>'+
  (f.id?'<button class="danger" onclick="delTx(\''+f.id+'\')">削除</button>'
       :'<button onclick="saveTx(true)">続けて記入</button>')+"</div>"+
+ navHTML(f.id?view:"add")+
  "</div></div>";
 }
 window.setFormType=v=>{
