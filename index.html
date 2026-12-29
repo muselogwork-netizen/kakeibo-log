@@ -880,8 +880,8 @@ function viewHome(){
    const openFt=dayOpenPlans.filter(p=>p.kind==="transfer");
    const openFixedExp=openFixed.filter(p=>p.type!=="income");
    const openFixedInc=openFixed.filter(p=>p.type==="income");
-   if(openFixedExp.length)parts.push('固定支出 <span class="red">'+fmt(openFixedExp.reduce((a,p)=>a+p.amount,0))+"</span>");
-   if(openFixedInc.length)parts.push('固定収入 <span class="blue">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
+   if(openFixedExp.length)parts.push('固定支出 <span class="green">'+fmt(openFixedExp.reduce((a,p)=>a+p.amount,0))+"</span>");
+   if(openFixedInc.length)parts.push('固定収入 <span class="green">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
    if(openFt.length)parts.push('固定振替 <span class="green">'+fmt(openFt.reduce((a,p)=>a+p.amount,0))+"</span>");
    const open=openDays.has(date);
    h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
