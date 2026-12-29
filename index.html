@@ -1596,8 +1596,8 @@ function viewSettings(){
  '<div class="link-row" onclick="go(\'budget\')"><span>予算</span><span class="mut">›</span></div>'+
  '<div class="link-row" onclick="openCatManager(\'expense\')"><span>支出カテゴリ</span><span class="mut">›</span></div>'+
  '<div class="link-row" onclick="openCatManager(\'income\')"><span>収入カテゴリ</span><span class="mut">›</span></div>'+
- '<div class="link-row" onclick="manualSync(this)"><span>今すぐ同期</span><span class="mut">'+(data.lastSync?esc(String(data.lastSync).slice(5,16).replace("T"," ")):"")+" ›</span></div>"+
  "</div>"+
+ (data.lastSync?'<p class="mut" style="font-size:12px;margin:10px 4px 0">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"")+
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
 }
 function viewFixed(){
