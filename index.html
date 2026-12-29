@@ -251,15 +251,11 @@ img,svg,table{max-width:100%}
 .acc-swipe-actions .sw-del{background:var(--red)}
 .rows.sorting .acc-swipe{overflow:visible} /* 並べ替えドラッグが切り取られないように */
 .rows.sorting .acc-swipe .row{touch-action:auto}
-/* アカウント一覧の資産非計上チェック（アカウント名の左横） */
+/* アカウント一覧の資産非計上スイッチ（アカウント名の左横） */
 .acc-swipe .row{gap:10px}
 .row .main.acc-main{display:flex;align-items:center;gap:8px}
 .acc-name-wrap{flex:1;min-width:0}
-.acc-ex-check{flex:none;display:flex;align-items:center;justify-content:center;padding:7px;margin:-7px 0 -7px -4px;cursor:pointer}
-.acc-ex-check input{position:absolute;opacity:0;width:0;height:0;margin:0}
-.acc-ex-check .box{width:23px;height:23px;border-radius:7px;border:2px solid #48484a;display:flex;align-items:center;justify-content:center;color:#fff;font-size:15px;font-weight:800;line-height:1;transition:background .15s,border-color .15s}
-.acc-ex-check input:checked + .box{background:var(--accent);border-color:var(--accent)}
-.acc-ex-check input:checked + .box::after{content:"✓"}
+.acc-main .switch.acc-ex-switch{margin-left:0;margin-right:-8px;transform:scale(.85);transform-origin:center left}
 /* 非計上でも薄くせず白字のまま */
 .row.acc-excluded .ic,.row.acc-excluded .main,.row.acc-excluded .name{color:#fff;opacity:1}
 /* アカウント追加・編集（毎日家計簿風カード行） */
@@ -1130,7 +1126,7 @@ function closeAccSwipe(){
 }
 window.accSwipeStart=(e,id)=>{
  if(accSort.on||accSwipe.drag)return;
- if(e.target&&e.target.closest&&e.target.closest(".acc-ex-check"))return; // 資産非計上チェック上ではスワイプ開始しない
+ if(e.target&&e.target.closest&&e.target.closest(".acc-ex-switch"))return; // 資産非計上スイッチ上ではスワイプ開始しない
  if(e.pointerType==="mouse"&&e.button!==0)return;
  if(accSwipe.openId&&accSwipe.openId!==id)closeAccSwipe();
  accSwipe.drag={id,startX:e.clientX,startY:e.clientY,dx:0,
@@ -1234,9 +1230,9 @@ function viewAccounts(){
   (accSort.on?"":' onpointerdown="accSwipeStart(event,\''+a.id+'\')"')+
   '><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main acc-main">'+
-  '<label class="acc-ex-check" title="資産非計上" onclick="event.stopPropagation()" onpointerdown="event.stopPropagation()">'+
+  '<label class="switch acc-ex-switch" title="資産非計上" onclick="event.stopPropagation()" onpointerdown="event.stopPropagation()">'+
   '<input type="checkbox" aria-label="'+esc(a.name)+'を資産非計上にする"'+(a.excludeAsset?" checked":"")+
-  ' onchange="toggleAccExclude(\''+a.id+'\',this.checked)"><span class="box"></span></label>'+
+  ' onchange="toggleAccExclude(\''+a.id+'\',this.checked)"><span class="tr"></span></label>'+
   '<div class="acc-name-wrap"><div class="name">'+esc(a.name)+"</div>"+
   '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div></div>"+
   '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
