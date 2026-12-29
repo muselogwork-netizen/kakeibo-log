@@ -1700,7 +1700,7 @@ function viewBudget(){
  const cats=data.categories.expense;
  const budgetTotal=normalizeBudget().monthlyAmount;
  const remain=budgetTotal-spent;
- const pct=budgetTotal?remain/budgetTotal*100:null;
+ const pct=budgetTotal?spent/budgetTotal*100:null; /* 使った割合（100%超えもそのまま） */
  // 残り日数・経過日数
  let remainDays,elapsedDays;
  const dim=daysInMonth(y,m);
@@ -1709,15 +1709,18 @@ function viewBudget(){
  else{elapsedDays=Number(today.slice(8,10));remainDays=dim-elapsedDays+1}
  const perDay=remainDays>0?remain/remainDays:null;
  const spentPerDay=elapsedDays>0?spent/elapsedDays:0;
- // 円グラフ（残り％）
+ // 円グラフ（使った割合％。100%超えは赤い弧を重ねて超えた分を表示）
  const R=56,C=2*Math.PI*R;
  const frac=pct==null?0:Math.max(0,Math.min(1,pct/100));
- const ringColor=remain<0?"var(--red)":"var(--green)";
+ const overFrac=pct==null?0:Math.max(0,Math.min(1,(pct-100)/100));
  const ring='<div class="budget-ring"><svg viewBox="0 0 132 132">'+
   '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="#38383a" stroke-width="7"/>'+
-  '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="'+ringColor+'" stroke-width="7" stroke-linecap="round"'+
-  ' stroke-dasharray="'+(C*frac).toFixed(1)+" "+C.toFixed(1)+'"/></svg>'+
-  '<div class="pct'+(remain<0?" red":"")+'">'+(pct==null?"--":Math.round(pct)+"%")+"</div></div>";
+  '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="var(--green)" stroke-width="7" stroke-linecap="round"'+
+  ' stroke-dasharray="'+(C*frac).toFixed(1)+" "+C.toFixed(1)+'"/>'+
+  (overFrac>0?'<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="var(--red)" stroke-width="7" stroke-linecap="round"'+
+  ' stroke-dasharray="'+(C*overFrac).toFixed(1)+" "+C.toFixed(1)+'"/>':"")+
+  '</svg>'+
+  '<div class="pct'+(pct!=null&&pct>100?" red":"")+'">'+(pct==null?"--":Math.round(pct)+"%")+"</div></div>";
  const catNames=new Set(cats.map(c=>c.name));
  /* 支出が無いカテゴリも含める／含めないを設定できるよう全支出カテゴリを表示する */
  const spentRows=cats.map(c=>({name:c.name,icon:catIcon(c),spent:spentByCat[c.name]||0}))
@@ -1730,7 +1733,7 @@ function viewBudget(){
   return '<div class="budget-row'+(excluded?" excluded":"")+'"><div class="ic">'+r.icon+'</div><div class="main">'+
   '<div class="line1"><span class="name">'+esc(r.name)+'</span><span class="amt red">'+fmt(r.spent)+"</span></div>"+
   '<div class="budget-bar"><i style="width:'+w.toFixed(1)+'%"></i></div>'+
-  '<div class="line2"><span>'+(excluded?"予算に含めない":"月の予算の"+(share==null?"--":Math.round(share)+"%"))+"</span></div>"+
+  '<div class="line2"><span>'+(excluded?"予算に含めない":"月の予算の"+(share==null?"--":Math.round(share)+"%")+"使用")+"</span></div>"+
   '</div><label class="switch" aria-label="予算に含める"><input type="checkbox" data-cat="'+esc(r.name)+'"'+
   (excluded?"":" checked")+' onchange="setBudgetCatIncluded(this)"><span class="tr"></span></label></div>'}).join("")
   :'<div class="empty">この月の支出はまだありません</div>';
