@@ -105,6 +105,9 @@ table.rank{width:100%;border-collapse:collapse}
 table.rank th{color:var(--ink);text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
 table.rank td{padding:11px 6px;border-bottom:1px solid #2c2c2e;font-size:16px}
 table.rank .r{text-align:right}
+table.rank tr.tap{cursor:pointer}
+.legend .tap{cursor:pointer}
+.ana-sort{background:rgba(44,44,46,.72);border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;flex:none}
 /* nav */
 .nav{position:fixed;left:10px;right:10px;bottom:calc(3px + env(safe-area-inset-bottom)*.25);background:rgba(28,28,30,.96);
 border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rgba(0,0,0,.6)}
@@ -458,6 +461,7 @@ let data=defaultData(), user=null, view="home", homeMode="cal";
 const openDays=new Set();
 window.toggleDay=d=>{openDays.has(d)?openDays.delete(d):openDays.add(d);render()};
 let curYM=ymOf(todayStr()), selDate=todayStr(), anaMode="month", anaYM=ymOf(todayStr()), anaKind="expense";
+let anaDetail=null, anaCats=[]; // 分析カテゴリ明細 {cat,kind,mode,ym,sort:"date"|"amount"}
 let authMode="login";
 let accDetailId=null,accDetailMode="month",accMonthYM=ymOf(todayStr()),accMonthFilter="both";
 
@@ -483,8 +487,18 @@ function ensureAccount(name){
  a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,meNames:[name],initialBalance:0,meBalance:null};
  data.accounts.push(a); return a;
 }
+const isTransferTx=t=>t.type==="transfer"||t.excluded; // 振替（除外扱い含む）にカテゴリ分類はない
 function txCategoryName(t){const c=catById(t.categoryId);return c?c.name:(t.categoryName||"未分類")}
-function txIcon(t){return catIcon(catById(t.categoryId))}
+function txTitle(t){ // 明細行の見出し。振替は経路（元→先）だけ、カテゴリは出さない
+ if(t.type==="transfer"){
+  const src=accById(t.accountId),dst=accById(t.toAccountId);
+  if(src||dst)return (src?src.name:(t.accountName||""))+" → "+(dst?dst.name:"");
+  return t.memo||"振替";
+ }
+ if(t.excluded)return t.memo||"振替";
+ return txCategoryName(t);
+}
+function txIcon(t){return isTransferTx(t)?svgIcon("repay"):catIcon(catById(t.categoryId))}
 const isCounted=t=>!t.excluded&&t.type!=="transfer";
 function monthTx(ym){return data.transactions.filter(t=>ymOf(t.date)===ym)}
 function sums(txs){let inc=0,exp=0;for(const t of txs){if(!isCounted(t))continue;if(t.type==="income")inc+=t.amount;else exp+=t.amount}return{inc,exp,net:inc-exp}}
@@ -673,7 +687,7 @@ function mergeSync(sync){
  for(const s of sync.transactions||[]){
   const acc=ensureAccount(s.accountName);
   const learned=data.descMap[s.memo];
-  const catName=learned||s.categoryName;
+  const catName=(s.type==="transfer"||s.excluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
   const ex=byMe.get(s.meId);
   if(ex){
@@ -807,6 +821,7 @@ function render(){
  if(view==="home")html=viewHome();
  else if(view==="accounts")html=viewAccounts();
  else if(view==="analysis")html=viewAnalysis();
+ else if(view==="anaDetail")html=viewAnaDetail();
  else if(view==="settings")html=viewSettings();
  else if(view==="fixed")html=viewFixed();
  else if(view==="fixedTransfer")html=viewFixedTransfers();
@@ -819,7 +834,7 @@ function render(){
 }
 function navHTML(active){
  return '<nav class="nav">'+NAV.map(([v,ic,lb])=>
-  '<button class="'+(active===v||(v==="settings"&&(active==="fixed"||active==="fixedTransfer"||active==="budget"))?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
+  '<button class="'+(active===v||(v==="settings"&&(active==="fixed"||active==="fixedTransfer"||active==="budget"))||(v==="analysis"&&active==="anaDetail")?"on":"")+'" onclick="go(\''+v+'\')"><span class="ic">'+svgIcon(ic)+"</span>"+lb+"</button>").join("")+"</nav>";
 }
 window.go=v=>{closeModal();if(v==="add"){openTxForm();return}view=v;render();window.scrollTo(0,0)};
 window.moveMonth=(which,d)=>{
@@ -918,9 +933,10 @@ const amtClsFor=(type,excluded)=>type==="income"?"blue":(type==="transfer"||excl
 function txRow(t){
  const acc=accById(t.accountId);
  const amtCls=amtClsFor(t.type,t.excluded);
+ const tra=isTransferTx(t),title=txTitle(t);
  return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+txIcon(t)+'</div>'+
- '<div class="main"><div class="name">'+esc(txCategoryName(t))+(txCategoryName(t)==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
- '<div class="sub">'+esc(t.memo||"")+"</div></div>"+
+ '<div class="main"><div class="name">'+esc(title)+(!tra&&title==="未分類"?'<span class="tag warn">要分類</span>':"")+'</div>'+
+ '<div class="sub">'+esc(t.memo&&t.memo!==title?t.memo:"")+"</div></div>"+
  '<div><div class="amt '+amtCls+'">'+(t.type==="income"?"+":"")+fmt(t.amount)+'</div>'+
  '<div class="amt-sub">'+esc(acc?acc.name:(t.accountName||""))+"</div></div></div>";
 }
@@ -940,7 +956,7 @@ function planRow(p){
 }
 window.openSearch=()=>{
  const q=prompt("メモ・カテゴリで検索");if(!q)return;
- const hits=data.transactions.filter(t=>(t.memo||"").includes(q)||txCategoryName(t).includes(q)).slice().reverse();
+ const hits=data.transactions.filter(t=>(t.memo||"").includes(q)||(isCounted(t)&&txCategoryName(t).includes(q))).slice().reverse();
  $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
  '<h2>「'+esc(q)+'」の検索結果（'+hits.length+'件）</h2><div class="rows">'+
  (hits.slice(0,100).map(t=>txRow(t)).join("")||'<div class="empty">ありません</div>')+
@@ -1293,7 +1309,7 @@ window.setAccMonthFilter=f=>{accMonthFilter=f;render()};
 window.accSearch=()=>{
  const a=accById(accDetailId);if(!a)return;
  const q=prompt("このアカウントの明細を検索");if(!q)return;
- const hits=accTxList(a).filter(t=>(t.memo||"").includes(q)||txCategoryName(t).includes(q))
+ const hits=accTxList(a).filter(t=>(t.memo||"").includes(q)||(isCounted(t)&&txCategoryName(t).includes(q)))
   .slice().reverse();
  $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
  '<h2>「'+esc(q)+'」の検索結果（'+hits.length+'件）</h2><div class="rows">'+
@@ -1308,8 +1324,7 @@ function accTxRow(a,t,balAfter){
   icon=accIcon(src);title=src?src.name:"振替";
   sub="→ "+(dst?dst.name:"")+(t.memo?" | "+t.memo:"");
  }else if(isTra){
-  icon=catIcon(catById(t.categoryId));title=t.memo||txCategoryName(t);
-  sub=txCategoryName(t)+(t.memo&&txCategoryName(t)!=="未分類"?"":"");
+  icon=svgIcon("repay");title=t.memo||"振替";sub="";
  }else{
   icon=txIcon(t);title=txCategoryName(t);sub=t.memo||"";
  }
@@ -1395,14 +1410,51 @@ function viewAnalysis(){
  '<div class="seg" style="margin-bottom:6px">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
  if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
+ anaCats=sorted.map(([k])=>k);
  h+='<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
- '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>"<div><i style='background:"+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"+
+ '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>'<div class="tap" onclick="openAnaDetail('+i+')"><i style=\'background:'+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"+
  '<div style="font-size:19px;font-weight:700;margin:10px 2px">合計：<span class="'+amtClsFor(anaKind)+'">'+fmt(total)+'</span>　1日平均：<span class="'+amtClsFor(anaKind)+'">'+fmt(total/days)+"</span></div>"+
   '<table class="rank"><tr><th>#</th><th>カテゴリ</th><th class="r">金額</th><th class="r">割合</th></tr>'+
  sorted.map(([k,v],i)=>{const c=catByName(k,anaKind);
-  return "<tr><td style='border-left:4px solid "+PIE_COLORS[i%PIE_COLORS.length]+"'>"+(i+1)+"</td><td>"+catIcon(c)+esc(k)+
+  return '<tr class="tap" onclick="openAnaDetail('+i+')"><td style=\'border-left:4px solid '+PIE_COLORS[i%PIE_COLORS.length]+"'>"+(i+1)+"</td><td>"+catIcon(c)+esc(k)+
   '</td><td class="r '+amtClsFor(anaKind)+'">'+fmt(v)+'</td><td class="r">'+(v/total*100).toFixed(2)+"%</td></tr>"}).join("")+"</table>";
  return h;
+}
+window.openAnaDetail=i=>{
+ const cat=anaCats[i];if(cat==null)return;
+ anaDetail={cat,kind:anaKind,mode:anaMode,ym:anaYM,sort:"date"};
+ view="anaDetail";render();window.scrollTo(0,0);
+};
+window.toggleAnaSort=()=>{if(!anaDetail)return;
+ anaDetail.sort=anaDetail.sort==="date"?"amount":"date";render()};
+function viewAnaDetail(){
+ if(!anaDetail){view="analysis";return viewAnalysis()}
+ const{cat,kind,mode,ym,sort}=anaDetail;
+ let txs,label;
+ if(mode==="month"){txs=monthTx(ym);label=ym.replace("-","年")+"月"}
+ else if(mode==="year"){txs=data.transactions.filter(t=>t.date.startsWith(ym.slice(0,4)));label=ym.slice(0,4)+"年"}
+ else{txs=data.transactions;label="全期間"}
+ const list=txs.filter(t=>isCounted(t)&&t.type===kind&&txCategoryName(t)===cat)
+  .sort((a,b)=>sort==="amount"?(b.amount-a.amount||(a.date<b.date?1:-1)):(a.date<b.date?1:a.date>b.date?-1:0));
+ const total=list.reduce((s,t)=>s+t.amount,0);
+ const c=catByName(cat,kind);
+ const wd=["日","月","火","水","木","金","土"];
+ const row=t=>{
+  const acc=accById(t.accountId);
+  const[y,m,d]=t.date.split("-").map(Number);
+  const sub=[m+"月"+d+"日（"+wd[new Date(y,m-1,d).getDay()]+"）",t.memo||"",acc?acc.name:(t.accountName||"")]
+   .filter(Boolean).join("・");
+  return '<div class="row" onclick="openTxForm(\''+t.id+'\')"><div class="ic">'+catIcon(c)+'</div>'+
+  '<div class="main"><div class="name">'+esc(cat)+'</div>'+
+  '<div class="sub">'+esc(sub)+"</div></div>"+
+  '<div class="amt '+amtClsFor(kind)+'">'+fmt(t.amount)+"</div></div>";
+ };
+ return '<div class="hd"><button class="circle" onclick="go(\'analysis\')" aria-label="戻る">‹</button>'+
+ '<div class="ttl">明細</div>'+
+ '<button class="ana-sort" onclick="toggleAnaSort()">'+(sort==="date"?"日付順":"金額順")+"</button></div>"+
+ '<div class="sec" style="color:var(--ink);font-size:16px">'+esc(cat)+"　"+label+
+ '（<span class="'+amtClsFor(kind)+'">'+fmt(total)+"</span>）</div>"+
+ '<div class="rows">'+(list.map(row).join("")||'<div class="empty">明細がありません</div>')+"</div>";
 }
 
 /* ---------- settings ---------- */
@@ -1728,14 +1780,15 @@ window.saveTx=cont=>{
  if(!f.id){
   const dup=data.transactions.filter(t=>t.date===date&&t.amount===amount&&t.type===f.type);
   if(dup.length&&!confirm("同じ日付・同じ金額の明細がすでに"+dup.length+"件あります（"+
-    dup.map(t=>txCategoryName(t)+"/"+(t.memo||"")).join("、")+"）。\n同じものならキャンセル、別のものならOKを押してね。"))return;
+    dup.map(t=>txTitle(t)+(t.memo&&t.memo!==txTitle(t)?"/"+t.memo:"")).join("、")+"）。\n同じものならキャンセル、別のものならOKを押してね。"))return;
  }
  let t=f.id?data.transactions.find(x=>x.id===f.id):null;
  if(!t){t={id:uid(),source:"manual"};data.transactions.push(t)}
  Object.assign(t,{date,type:f.type,amount,categoryId:f.type==="transfer"?null:f.catId,
+  categoryName:f.type==="transfer"?null:(catById(f.catId)?catById(f.catId).name:t.categoryName||null),
   accountId,toAccountId:f.type==="transfer"?f.toAccId:null,memo,
   excluded:f.type==="transfer",edited:true});
- const cat=catById(f.catId);
+ const cat=f.type==="transfer"?null:catById(f.catId); // 振替ではカテゴリ学習もしない
  if(cat&&memo){
   data.descMap[memo]=cat.name;
   for(const x of data.transactions)
