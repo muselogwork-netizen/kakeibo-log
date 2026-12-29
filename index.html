@@ -442,7 +442,7 @@ function defaultData(){return{
 }}
 /* 予算の初期値（毎日家計簿のカテゴリ別金額）。既に予算データがあれば上書きしない。
    yearly はカテゴリ別の上書き値で、無ければ月間×12 */
-function defaultBudget(){return{monthly:{"外食":20000,"食費":25000,"通勤費":10000,"交通費":3000,"健康美容":10000,"趣味娯楽":30000},yearly:{}}}
+function defaultBudget(){return{monthly:{"外食":20000,"食費":25000,"通勤費":10000,"交通費":3000,"健康美容":10000,"趣味娯楽":30000},yearly:{},excludeFixed:false}}
 function fx(name,amount,day,cat,acc){return{id:"fx_"+name,name,amount,day,type:"expense",categoryName:cat,accountName:acc,group:"monthly",overrides:{}}}
 function defaultFixed(){return[
  fx("iCloud",180,7,"日用品","三井住友カード"),
@@ -783,6 +783,7 @@ async function loadData(){
  if(!data.budget||typeof data.budget!=="object"||!data.budget.monthly||typeof data.budget.monthly!=="object")
   data.budget=defaultBudget();
  if(!data.budget.yearly||typeof data.budget.yearly!=="object")data.budget.yearly={};
+ if(typeof data.budget.excludeFixed!=="boolean")data.budget.excludeFixed=false;
  data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
  migrateCatIcons();migrateAccIcons();
  await autoSync(true); // 起動・ログイン完了時に自動で取り込む
@@ -1541,13 +1542,34 @@ function budgetAmount(catName,mode){
 }
 window.moveBudgetMonth=d=>{budgetYM=shiftYM(budgetYM,d);render()};
 window.setBudgetMode=m=>{budgetMode=m;render()};
+window.setBudgetExcludeFixed=on=>{
+ if(!data.budget||typeof data.budget!=="object")data.budget=defaultBudget();
+ data.budget.excludeFixed=!!on;save();render();
+};
+/* 固定支出の予定と照合できた実績明細のID集合。
+   月またぎの引き落とし（前月分が当月・翌月分が当月に来る等）も拾うため前後の月も見る。
+   固定振替・振替は元々予算の支出実績に入っていないので対象外 */
+function fixedExpenseTxIds(yms){
+ const ids=new Set();
+ for(const ym of yms)for(const p of plansWithStatus(ym))
+  if(p.kind!=="transfer"&&p.type==="expense"&&p.matchedTx)ids.add(p.matchedTx.id);
+ return ids;
+}
 function viewBudget(){
  const[y,m]=budgetYM.split("-").map(Number);
  const isYear=budgetMode==="year";
  const today=todayStr();
  // 期間と支出実績（振替・固定予定は含めない）
- const txs=data.transactions.filter(t=>isCounted(t)&&t.type==="expense"&&
+ const excludeFixed=!!(data.budget&&data.budget.excludeFixed);
+ let txs=data.transactions.filter(t=>isCounted(t)&&t.type==="expense"&&
   (isYear?t.date.slice(0,4)===String(y):ymOf(t.date)===budgetYM));
+ if(excludeFixed){ // 固定支出に対応する実績を予算の支出から外す
+  const yms=isYear
+   ?Array.from({length:14},(_,i)=>shiftYM(y+"-01",i-1))
+   :[shiftYM(budgetYM,-1),budgetYM,shiftYM(budgetYM,1)];
+  const exIds=fixedExpenseTxIds(yms);
+  txs=txs.filter(t=>!exIds.has(t.id));
+ }
  const spentByCat={};
  for(const t of txs){const k=txCategoryName(t);spentByCat[k]=(spentByCat[k]||0)+t.amount}
  const spent=txs.reduce((s,t)=>s+t.amount,0);
@@ -1601,6 +1623,9 @@ function viewBudget(){
  '<div class="cal-head"><button onclick="moveBudgetMonth(-1)">‹</button><div class="ym">'+
  (isYear?y+"年":y+"年"+m+"月")+'</div>'+
  '<button onclick="moveBudgetMonth(1)">›</button></div>'+
+ '<div class="acc-form-card" style="margin:4px 0 8px"><div class="acc-form-row"><span class="lb">固定支出を入れない</span>'+
+ '<label class="switch"><input type="checkbox"'+(excludeFixed?" checked":"")+
+ ' onchange="setBudgetExcludeFixed(this.checked)"><span class="tr"></span></label></div></div>'+
  '<div class="budget-top">'+ring+
  '<div class="budget-sum">'+
  '<span class="lb">予算</span><span class="v">'+fmt(budgetTotal)+"</span>"+
