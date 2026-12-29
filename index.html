@@ -137,6 +137,12 @@ background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:10
 background:var(--card2);color:var(--ink);padding:11px 18px;border-radius:999px;z-index:60;font-size:13.5px;max-width:92vw;text-align:center}
 .sync-ind{position:fixed;left:50%;transform:translate(-50%,-8px);top:calc(64px + env(safe-area-inset-top));background:rgba(44,44,46,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--ink);padding:6px 14px;border-radius:999px;z-index:65;font-size:12px;pointer-events:none;opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
 .sync-ind.on{opacity:1;transform:translate(-50%,0)}
+/* 全画面右上の同期ボタン（既存の右上ボタンの左隣） */
+.sync-btn{width:44px;height:44px;border-radius:50%;background:rgba(44,44,46,.72);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.sync-btn svg{width:22px;height:22px;display:block}
+.hd .sync-btn,.accd-top .sync-btn{margin-left:auto}
+.sync-btn.syncing svg{animation:sync-spin .8s linear infinite}
+@keyframes sync-spin{to{transform:rotate(360deg)}}
 .empty{color:var(--mut);text-align:center;padding:28px 0}
 .link-row{display:flex;justify-content:space-between;align-items:center;padding:15px 14px;border-bottom:1px solid #2c2c2e;cursor:pointer;font-size:16px}
 .link-row:last-child{border-bottom:0}
@@ -363,6 +369,7 @@ const P={
  iccard:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M8 15.5a4.5 4.5 0 0 1 0-7M11 17a7 7 0 0 1 0-10M14.5 18.5a10 10 0 0 1 0-13"/>',
  person:'<circle cx="12" cy="8" r="3.6"/><path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5"/>',
  search:'<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+ sync:'<path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4"/>',
  coins:'<ellipse cx="9" cy="7" rx="5.5" ry="2.6"/><path d="M3.5 7v4c0 1.4 2.5 2.6 5.5 2.6s5.5-1.2 5.5-2.6V7M3.5 11v4c0 1.4 2.5 2.6 5.5 2.6 1.2 0 2.4-.2 3.3-.6M14.8 10.6c3 .2 5.7 1.3 5.7 2.9 0 1.6-2.9 2.9-6.5 2.9M20.5 13.5v4c0 1.6-2.9 2.9-6.5 2.9"/>',
  navHome:'<path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/>',
  navBank:'<path d="M3.5 9.5L12 4l8.5 5.5M5 9.5V18M9.7 9.5V18M14.3 9.5V18M19 9.5V18M3.5 20.5h17M3.5 18h17"/>',
@@ -385,7 +392,7 @@ const ICON_META=[
  ["gift","プレゼント","カテゴリ"],["book","学習","カテゴリ"],["dice","ギャンブル","カテゴリ"],["repay","返済","カテゴリ"],
  ["lend","貸付","カテゴリ"],["borrow","借入","カテゴリ"],["sliders","調整","カテゴリ"],["cigarette","煙草","カテゴリ"],
  ["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
- ["search","検索","その他"],
+ ["search","検索","その他"],["sync","同期","その他"],
 ];
 function iconRegistry(){
  const seen=new Set(),out=[];
@@ -793,6 +800,29 @@ function showSyncInd(msg,holdMs){
  if(holdMs)syncIndTimer=setTimeout(()=>el.classList.remove("on"),holdMs);
 }
 function hideSyncInd(){const el=$("#syncInd");if(el)el.classList.remove("on")}
+/* 全画面の右上に置く同期アイコン */
+function syncBtnHTML(){return '<button class="sync-btn" onclick="tapSync()" aria-label="同期" title="同期">'+svgIcon("sync")+"</button>"}
+window.tapSync=async()=>{
+ if(syncing)return;
+ if(!sb||!user){toast("ログインすると同期できます");return}
+ syncing=true;
+ document.querySelectorAll(".sync-btn").forEach(b=>b.classList.add("syncing"));
+ showSyncInd("同期中…");
+ try{
+  const sync=await pullSync();
+  lastAutoSyncAt=Date.now();
+  if(!sync){hideSyncInd();toast("同期データがまだありません");return}
+  const r=mergeSync(sync);data.seeded=true;save();
+  // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない
+  if(!$("#modal").innerHTML)render();
+  showSyncInd("同期しました",1400);
+ }catch(e){
+  console.warn("sync",e&&e.message);hideSyncInd();toast("同期データを取得できませんでした");
+ }finally{
+  syncing=false;
+  document.querySelectorAll(".sync-btn").forEach(b=>b.classList.remove("syncing"));
+ }
+};
 async function autoSync(force){
  if(!sb||!user||syncing)return null;
  if(!force&&Date.now()-lastAutoSyncAt<30000)return null; // 復帰が続いても取り込みすぎない
@@ -942,6 +972,7 @@ function viewHome(){
  let h='<div class="hd"><div class="seg" style="flex:1;max-width:230px">'+
   '<button class="'+(homeMode==="cal"?"on":"")+'" onclick="homeMode=\'cal\';render()">カレンダー</button>'+
   '<button class="'+(homeMode==="list"?"on":"")+'" onclick="homeMode=\'list\';render()">リスト</button></div>'+
+  syncBtnHTML()+
   '<button class="circle" onclick="openSearch()" aria-label="検索"><span class="ic" style="display:flex">'+svgIcon("search")+'</span></button></div>'+
   '<div class="cal-head"><button onclick="moveMonth(\'home\',-1)">‹</button><div class="ym">'+y+"年"+m+'月</div>'+
   '<button onclick="moveMonth(\'home\',1)">›</button></div>'+cal;
@@ -1180,7 +1211,7 @@ function viewAccounts(){
  }).join("");
  return '<div class="hd"><button class="acc-sort-btn'+(accSort.on?" on":"")+'" onclick="toggleAccSort()">'+(accSort.on?"完了":"並べ替え")+'</button>'+
  '<div class="ttl">アカウント</div>'+
- '<button class="circle" onclick="openAccForm()">＋</button></div>'+
+ syncBtnHTML()+'<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
  '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
@@ -1213,7 +1244,7 @@ function renderAccForm(){
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="acc-form-top"><button class="entry-x" onclick="accForm=null;closeModal()" aria-label="閉じる">×</button>'+
  '<div class="ttl">'+(f.id?"アカウント編集":"アカウント新規")+"</div>"+
- '<button class="entry-save-top" onclick="saveAcc()">保存</button></div>'+
+ syncBtnHTML()+'<button class="entry-save-top" onclick="saveAcc()">保存</button></div>'+
  '<div class="acc-form-card">'+
  '<div class="acc-form-row"><span class="lb">名称</span>'+
  '<input id="accName" type="text" placeholder="名称" value="'+esc(f.name)+'"></div>'+
@@ -1240,7 +1271,7 @@ window.openAccIconPicker=()=>{
  }
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderAccForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">アイコン</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">アイコン</div>'+syncBtnHTML()+'</div>'+
  groups.map(g=>'<div class="icon-sec">'+esc(g.name)+'</div><div class="icon-grid">'+
   g.items.map(ic=>'<div class="icon-cell'+(accForm.icon===ic.key?" on":"")+'" data-icon="'+ic.key+'" onclick="pickAccIcon(\''+ic.key+'\')">'+
    '<span class="ic">'+svgIcon(ic.key)+'</span><span class="nm">'+esc(ic.label)+"</span></div>").join("")+
@@ -1340,7 +1371,7 @@ function viewAccDetail(){
  const mode=accDetailMode;
  let h='<div class="accd-top"><button class="accd-back" onclick="backToAccounts()" aria-label="戻る">‹</button>'+
  '<div class="ttl">'+esc(a.name)+'</div>'+
- '<button class="accd-edit" onclick="openAccForm(\''+a.id+'\')">編集</button></div>'+
+ syncBtnHTML()+'<button class="accd-edit" onclick="openAccForm(\''+a.id+'\')">編集</button></div>'+
  '<div class="accd-bal '+signCls(bal)+'">'+fmtAcc(bal)+'</div><div class="accd-bal-lb">残高</div>'+
  '<div class="accd-sum3">'+
   '<div><div class="v '+signCls(init)+'">'+fmtAcc(init)+'</div><div class="l">初期残高</div></div>'+
@@ -1422,7 +1453,7 @@ function viewAccMonth(){
  });
  let h='<div class="accd-top"><button class="accd-back" onclick="openAccDetail(\''+a.id+'\')" aria-label="戻る">‹</button>'+
  '<div class="ttl">明細</div>'+
- '<div class="accm-tools"><button onclick="accSearch()" aria-label="検索"><span class="ic">'+svgIcon("search")+'</span></button>'+
+ syncBtnHTML()+'<div class="accm-tools"><button onclick="accSearch()" aria-label="検索"><span class="ic">'+svgIcon("search")+'</span></button>'+
  '<button onclick="accNewTx()" aria-label="新規追加">＋</button></div></div>'+
  '<div class="cal-head"><button onclick="moveAccMonth(-1)">‹</button><div class="ym">'+y+"年"+m+'月</div>'+
  '<button onclick="moveAccMonth(1)">›</button></div>'+
@@ -1467,7 +1498,7 @@ function viewAnalysis(){
  let acc=0;const stops=sorted.map(([,v],i)=>{const s=acc/total*360;acc+=v;
   return PIE_COLORS[i%PIE_COLORS.length]+" "+s+"deg "+(acc/total*360)+"deg"}).join(",");
  const days=anaMode==="month"?new Date(...anaYM.split("-").map(Number),0).getDate():365;
- let h='<div class="hd"><span style="width:44px"></span><div class="ttl">分析</div><span style="width:44px"></span></div>'+
+ let h='<div class="hd"><span style="width:44px"></span><div class="ttl">分析</div>'+syncBtnHTML()+'</div>'+
  '<div class="seg" style="margin-bottom:12px">'+[["month","月"],["year","年"],["all","期間"]].map(([v,l])=>
   '<button class="'+(anaMode===v?"on":"")+'" onclick="anaMode=\''+v+'\';render()">'+l+"</button>").join("")+"</div>"+
  '<div class="cal-head"><button onclick="moveMonth(\'ana\',-1)">‹</button><div class="ym">'+label+'</div>'+
@@ -1516,7 +1547,7 @@ function viewAnaDetail(){
  };
  return '<div class="hd"><button class="circle" onclick="go(\'analysis\')" aria-label="戻る">‹</button>'+
  '<div class="ttl">明細</div>'+
- '<button class="ana-sort" onclick="toggleAnaSort()">'+(sort==="date"?"日付順":"金額順")+"</button></div>"+
+ syncBtnHTML()+'<button class="ana-sort" onclick="toggleAnaSort()">'+(sort==="date"?"日付順":"金額順")+"</button></div>"+
  '<div class="sec" style="color:var(--ink);font-size:16px">'+esc(cat)+"　"+label+
  '（<span class="'+amtClsFor(kind)+'">'+fmt(total)+"</span>）</div>"+
  '<div class="rows">'+(list.map(row).join("")||'<div class="empty">明細がありません</div>')+"</div>";
@@ -1524,7 +1555,7 @@ function viewAnaDetail(){
 
 /* ---------- settings ---------- */
 function viewSettings(){
- return '<div class="hd"><span style="width:44px"></span><div class="ttl">設定</div><span style="width:44px"></span></div>'+
+ return '<div class="hd"><span style="width:44px"></span><div class="ttl">設定</div>'+syncBtnHTML()+'</div>'+
  '<div class="sec">基本設定</div><div class="rows">'+
  '<div class="link-row" onclick="go(\'fixed\')"><span>固定収支</span><span class="mut">›</span></div>'+
  '<div class="link-row" onclick="go(\'fixedTransfer\')"><span>固定振替</span><span class="mut">›</span></div>'+
@@ -1558,7 +1589,7 @@ function viewFixed(){
   const inc=list.filter(f=>f.type==="income").reduce((s,f)=>s+f.amount,0);
   return '支出：<span class="red">'+fmt(exp)+"</span>"+(inc?'　収入：<span class="blue">'+fmt(inc)+"</span>":"");
  };
- return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div><button class="circle" onclick="openFixedForm()" aria-label="追加">＋</button></div>'+
+ return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定収支</div>'+syncBtnHTML()+'<button class="circle" onclick="openFixedForm()" aria-label="追加">＋</button></div>'+
  '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
  '<div class="rows">'+(monthly.map(fxRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<div class="sec" style="font-size:14px">しない ('+secTotal(none)+")</div>"+
@@ -1584,7 +1615,7 @@ function viewFixedTransfers(){
   '<div class="sub">'+esc(ftSub(f))+"</div></div>"+
   '<div><div class="amt white">'+fmt(f.amount)+'</div><div class="amt-sub">振替</div></div></div>';
  const secTotal=l=>'振替：<span class="white">'+fmt(l.reduce((s,f)=>s+f.amount,0))+"</span>";
- return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定振替</div><button class="circle" onclick="openFixedTransferForm()" aria-label="追加">＋</button></div>'+
+ return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">固定振替</div>'+syncBtnHTML()+'<button class="circle" onclick="openFixedTransferForm()" aria-label="追加">＋</button></div>'+
  '<div class="sec" style="font-size:14px">毎月 ('+secTotal(monthly)+")</div>"+
  '<div class="rows">'+(monthly.map(ftRow).join("")||'<div class="empty">ありません</div>')+"</div>"+
  '<div class="sec" style="font-size:14px">しない ('+secTotal(none)+")</div>"+
@@ -1679,7 +1710,7 @@ function viewBudget(){
    (rp==null?"":" ("+Math.round(rp)+"%)")+'</span></span><span>支出：'+fmt(s)+"</span></div>"+
    "</div></div>";
  }).join("");
- return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">予算</div><span style="width:44px"></span></div>'+
+ return '<div class="hd"><button class="circle" onclick="go(\'settings\')" aria-label="戻る">‹</button><div class="ttl">予算</div>'+syncBtnHTML()+'</div>'+
  '<div class="seg" style="margin-bottom:12px">'+[["month","月間予算"],["year","年間予算"]].map(([v,l])=>
   '<button class="'+(budgetMode===v?"on":"")+'" onclick="setBudgetMode(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
  '<div class="cal-head"><button onclick="moveBudgetMonth(-1)">‹</button><div class="ym">'+
@@ -1791,7 +1822,7 @@ function renderTxForm(){
  '<div class="entry-top"><button class="entry-x" onclick="closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"],["transfer","振替"]].map(([v,l])=>
   '<button class="'+(f.type===v?"on":"")+'" data-ft="'+v+'" onclick="setFormType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<button class="entry-save-top" onclick="saveTx(false)">保存</button></div>'+
+ syncBtnHTML()+'<button class="entry-save-top" onclick="saveTx(false)">保存</button></div>'+
  '<div class="entry-card"><div class="entry-date"><span id="txDateLabel">'+fmtDateJP(f.date)+'</span>'+
  '<input id="txDate" type="date" value="'+f.date+'" onchange="formState.date=this.value;document.getElementById(\'txDateLabel\').textContent=fmtDateJP(this.value)"></div>'+
  rows+"</div>"+
@@ -1831,7 +1862,7 @@ window.openCatPicker=()=>{
  '<div class="cat-top"><button class="cat-back" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(formState.type===v?"on":"")+'" onclick="switchPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<span style="width:46px;flex:none"></span></div>'+
+ syncBtnHTML()+'</div>'+
  catGridHTML(formState.type,"pickCat",formState.catId)+
  "</div></div>";
 };
@@ -1844,7 +1875,7 @@ window.openAccPicker=which=>{
  const cur=which==="to"?formState.toAccId:formState.accId;
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">'+(which==="to"?"振替先":formState.type==="transfer"?"振替元":"アカウント")+'</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">'+(which==="to"?"振替先":formState.type==="transfer"?"振替元":"アカウント")+'</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows">'+data.accounts.map(a=>
   '<div class="row" onclick="pickAcc(\''+which+"','"+a.id+'\')"><div class="ic">'+accIcon(a)+"</div>"+
   '<div class="main"><div class="name">'+esc(a.name)+"</div></div>"+
@@ -1964,7 +1995,7 @@ function renderFixedForm(){
  '<div class="entry-top"><button class="entry-x" onclick="fxForm=null;closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(f.type===v?"on":"")+'" onclick="setFxType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<button class="entry-save-top" onclick="saveFixed()">保存</button></div>'+
+ syncBtnHTML()+'<button class="entry-save-top" onclick="saveFixed()">保存</button></div>'+
  (f.ym?'<p class="fx-note">'+esc(f.ym)+'分だけ変更します（金額・日付・停止）。全体を変える時は固定収支の一覧から開いてね。</p>':"")+
  '<div class="acc-form-card">'+
  '<div class="acc-form-row"><span class="lb">名前</span>'+
@@ -2029,7 +2060,7 @@ window.openFxCatPicker=()=>{
  '<div class="cat-top"><button class="cat-back" onclick="fxForm._catPicking=false;renderFixedForm()" aria-label="戻る">‹</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(fxForm.type===v?"on":"")+'" onclick="switchFxPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<span style="width:46px;flex:none"></span></div>'+
+ syncBtnHTML()+'</div>'+
  catGridHTML(fxForm.type,"pickFxCat",catByName(fxForm.categoryName,fxForm.type)?.id)+
  "</div></div>";
 };
@@ -2052,7 +2083,7 @@ window.openFxAccPicker=()=>{
  if(!fxForm)return;readFxInputs();
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">アカウント</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">アカウント</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows">'+data.accounts.map(a=>
   '<div class="row" onclick="pickFxAcc(\''+a.id+'\')"><div class="ic">'+accIcon(a)+"</div>"+
   '<div class="main"><div class="name">'+esc(a.name)+"</div></div>"+
@@ -2074,7 +2105,7 @@ window.openFxIconPicker=()=>{
  }
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">アイコン</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">アイコン</div>'+syncBtnHTML()+'</div>'+
  groups.map(g=>'<div class="icon-sec">'+esc(g.name)+'</div><div class="icon-grid">'+
   g.items.map(ic=>'<div class="icon-cell'+(fxForm.icon===ic.key?" on":"")+'" data-icon="'+ic.key+'" onclick="pickFxIcon(\''+ic.key+'\')">'+
    '<span class="ic">'+svgIcon(ic.key)+'</span><span class="nm">'+esc(ic.label)+"</span></div>").join("")+
@@ -2090,7 +2121,7 @@ window.pickFxIcon=key=>{
 function fxListPicker(title,items,backFn){
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="'+(backFn||"renderFixedForm()")+'" aria-label="戻る">‹</button>'+
- '<div class="ttl">'+esc(title)+'</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">'+esc(title)+'</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows">'+items.map(([label,onclick,cur])=>
   '<div class="link-row" onclick="'+onclick+'"><span>'+esc(label)+"</span>"+
   (cur?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div>").join("")+"</div>"+
@@ -2117,7 +2148,7 @@ window.openFxEndPicker=()=>{
  if(!fxForm)return;readFxInputs();
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">終了日</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">終了日</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows"><div class="link-row" onclick="pickFxEnd(null)"><span>しない</span>'+
  (!fxForm.endDate?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div></div>"+
  '<div class="acc-form-card" style="margin-top:14px">'+
@@ -2228,7 +2259,7 @@ function renderFixedTransferForm(){
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="entry-top"><button class="entry-x" onclick="ftForm=null;closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg"><button class="on">振替</button></div>'+
- '<button class="entry-save-top" onclick="saveFixedTransfer()">保存</button></div>'+
+ syncBtnHTML()+'<button class="entry-save-top" onclick="saveFixedTransfer()">保存</button></div>'+
  '<div class="acc-form-card">'+
  '<div class="acc-form-row"><span class="lb">名前</span>'+
  '<input id="ftName" type="text" placeholder="例：カード引き落とし" value="'+esc(f.name)+'"></div>'+
@@ -2277,7 +2308,7 @@ window.openFtAccPicker=which=>{
  const cur=which==="from"?ftForm.fromAccountName:ftForm.toAccountName;
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedTransferForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">'+(which==="from"?"振替元アカウント":"振替先アカウント")+'</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">'+(which==="from"?"振替元アカウント":"振替先アカウント")+'</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows">'+data.accounts.map(a=>
   '<div class="row" onclick="pickFtAcc(\''+which+'\',\''+a.id+'\')"><div class="ic">'+accIcon(a)+"</div>"+
   '<div class="main"><div class="name">'+esc(a.name)+"</div></div>"+
@@ -2299,7 +2330,7 @@ window.openFtIconPicker=()=>{
  }
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedTransferForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">アイコン</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">アイコン</div>'+syncBtnHTML()+'</div>'+
  groups.map(g=>'<div class="icon-sec">'+esc(g.name)+'</div><div class="icon-grid">'+
   g.items.map(ic=>'<div class="icon-cell'+(ftForm.icon===ic.key?" on":"")+'" data-icon="'+ic.key+'" onclick="pickFtIcon(\''+ic.key+'\')">'+
    '<span class="ic">'+svgIcon(ic.key)+'</span><span class="nm">'+esc(ic.label)+"</span></div>").join("")+
@@ -2332,7 +2363,7 @@ window.openFtEndPicker=()=>{
  if(!ftForm)return;readFtInputs();
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderFixedTransferForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">終了日</div><span style="width:52px"></span></div>'+
+ '<div class="ttl">終了日</div>'+syncBtnHTML()+'</div>'+
  '<div class="rows"><div class="link-row" onclick="pickFtEnd(null)"><span>しない</span>'+
  (!ftForm.endDate?'<span style="color:var(--accent);font-weight:700">✓</span>':"")+"</div></div>"+
  '<div class="acc-form-card" style="margin-top:14px">'+
@@ -2391,7 +2422,7 @@ function renderCatManager(){
  '<div class="cat-top"><button class="cat-back" onclick="closeModal();render()" aria-label="戻る">‹</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(kind===v?"on":"")+'" onclick="setCatMgrKind(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<span style="width:46px;flex:none"></span></div>'+
+ syncBtnHTML()+'</div>'+
  note+catGridHTML(kind,"catCellTap",null,true)+
  "</div></div>";
 }
