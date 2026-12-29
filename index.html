@@ -1832,7 +1832,7 @@ function renderTxForm(){
  '<div class="entry-top"><button class="entry-x" onclick="closeModal()" aria-label="閉じる">×</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"],["transfer","振替"]].map(([v,l])=>
   '<button class="'+(f.type===v?"on":"")+'" data-ft="'+v+'" onclick="setFormType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- syncBtnHTML()+'<button class="entry-save-top" onclick="saveTx(false)">保存</button></div>'+
+ '<button class="entry-save-top" onclick="saveTx(false)">保存</button></div>'+
  '<div class="entry-card"><div class="entry-date"><span id="txDateLabel">'+fmtDateJP(f.date)+'</span>'+
  '<input id="txDate" type="date" value="'+f.date+'" onchange="formState.date=this.value;document.getElementById(\'txDateLabel\').textContent=fmtDateJP(this.value)"></div>'+
  rows+"</div>"+
@@ -1871,8 +1871,7 @@ window.openCatPicker=()=>{
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="cat-top"><button class="cat-back" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
  '<div class="seg">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
-  '<button class="'+(formState.type===v?"on":"")+'" onclick="switchPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- syncBtnHTML()+'</div>'+
+  '<button class="'+(formState.type===v?"on":"")+'" onclick="switchPickerType(\''+v+'\')">'+l+"</button>").join("")+"</div></div>"+
  catGridHTML(formState.type,"pickCat",formState.catId)+
  "</div></div>";
 };
@@ -1885,7 +1884,7 @@ window.openAccPicker=which=>{
  const cur=which==="to"?formState.toAccId:formState.accId;
  $("#modal").innerHTML='<div class="modal entry-modal"><div class="entry-sheet">'+
  '<div class="picker-head"><button class="entry-x" onclick="renderTxForm()" aria-label="戻る">‹</button>'+
- '<div class="ttl">'+(which==="to"?"振替先":formState.type==="transfer"?"振替元":"アカウント")+'</div>'+syncBtnHTML()+'</div>'+
+ '<div class="ttl">'+(which==="to"?"振替先":formState.type==="transfer"?"振替元":"アカウント")+'</div><span style="width:44px;flex:none"></span></div>'+
  '<div class="rows">'+data.accounts.map(a=>
   '<div class="row" onclick="pickAcc(\''+which+"','"+a.id+'\')"><div class="ic">'+accIcon(a)+"</div>"+
   '<div class="main"><div class="name">'+esc(a.name)+"</div></div>"+
