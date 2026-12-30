@@ -105,8 +105,12 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .debit-row{cursor:default}
 .debit-row .amt{font-size:16px}
 /* analysis */
-.pie-wrap{display:flex;align-items:center;gap:14px;margin:14px 0}
-.legend{font-size:13px;line-height:1.9}
+/* 円グラフも棒グラフと同じグレーのカードに収め、円＋凡例を中央に寄せる */
+.pie-sec{background:var(--card);border-radius:16px;padding:14px 12px;flex:1;min-height:0;
+display:flex;align-items:center;justify-content:center}
+.pie-wrap{display:flex;align-items:center;justify-content:center;gap:20px;width:100%}
+.pie-chart{width:min(200px,52vw);aspect-ratio:1;border-radius:50%;flex:none}
+.legend{font-size:13px;line-height:1.9;flex:none;min-width:92px}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;vertical-align:-1px}
 table.rank{width:100%;border-collapse:collapse}
 table.rank th{color:var(--ink);text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
@@ -116,7 +120,7 @@ table.rank tr.tap{cursor:pointer}
 .legend .tap{cursor:pointer}
 .ana-sort{background:rgba(44,44,46,.72);border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;flex:none}
 /* 分析: 日毎・月毎・年毎の収支棒グラフ */
-.ana-bar-sec{margin:14px 0 4px;background:var(--card);border-radius:16px;padding:14px 12px 12px}
+.ana-bar-sec{background:var(--card);border-radius:16px;padding:14px 12px 12px;flex:1;min-height:0}
 .ana-bar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;font-weight:700}
 .ana-bar-legend{font-size:12px;font-weight:400;color:var(--mut);white-space:nowrap}
 .ana-bar-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px;vertical-align:-1px}
@@ -146,7 +150,7 @@ font-size:10px;line-height:1.4;color:var(--mut);font-variant-numeric:tabular-num
 .ana-pager{overflow:hidden;height:334px;touch-action:pan-y}
 .ana-pager-track{display:flex;width:200%;height:100%;align-items:stretch;transition:transform .3s ease}
 .ana-pager-track.dragging{transition:none}
-.ana-page{width:50%;height:100%;flex:none;box-sizing:border-box;
+.ana-page{width:50%;height:100%;flex:none;box-sizing:border-box;padding:14px 0 4px;
 display:flex;flex-direction:column;justify-content:center}
 .ana-dots{display:flex;justify-content:center;gap:2px;margin:0 0 6px}
 .ana-dots button{width:26px;height:24px;display:grid;place-items:center;cursor:pointer}
@@ -2186,9 +2190,9 @@ function viewAnalysis(){
   '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
  const fab=todayFabHTML(!(anaMode==="month"&&anaYM===ymOf(todayStr())),"ana");
  anaCats=sorted.map(([k])=>k);
- const piePage=total?'<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
- '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>'<div class="tap" onclick="openAnaDetail('+i+')"><i style=\'background:'+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"
- :'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
+ const piePage=total?'<div class="pie-sec"><div class="pie-wrap"><div class="pie-chart" style="background:conic-gradient('+stops+')"></div>'+
+ '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>'<div class="tap" onclick="openAnaDetail('+i+')"><i style=\'background:'+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div></div>"
+ :'<div class="pie-sec"><div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div></div>';
  h+='<div class="ana-pager" ontouchstart="anaSwipeStart(event)" ontouchmove="anaSwipeMove(event)"'+
  ' ontouchend="anaSwipeEnd()" ontouchcancel="anaSwipeEnd()">'+
  '<div class="ana-pager-track" style="transform:translateX(-'+(anaChartPage*50)+'%)">'+
