@@ -554,6 +554,16 @@ function rememberDeletedAccount(a){if(!Array.isArray(data.deletedAccounts))data.
 function forgetDeletedAccount(name){if(!Array.isArray(data.deletedAccounts))return;
  data.deletedAccounts=data.deletedAccounts.filter(d=>typeof d==="string"?d!==name:
   d&&d.name!==name&&!(d.meNames||[]).includes(name))}
+/* 同期除外アカウント（明細を初期化した楽天カード等）。
+   ME同期で明細・残高が再び入ってこないよう、名前と同期名で弾く */
+function syncExcludedNames(){const out=new Set();
+ for(const d of data.syncExcludedAccounts||[]){if(!d)continue;
+  if(typeof d==="string")out.add(d);else{out.add(d.name);for(const n of d.meNames||[])out.add(n)}}
+ return out}
+const isSyncExcludedName=name=>!!name&&syncExcludedNames().has(name);
+function rememberSyncExcluded(a){if(!Array.isArray(data.syncExcludedAccounts))data.syncExcludedAccounts=[];
+ data.syncExcludedAccounts=data.syncExcludedAccounts.filter(d=>(typeof d==="string"?d:d&&d.name)!==a.name);
+ data.syncExcludedAccounts.push({name:a.name,meNames:[...(a.meNames||[])]})}
 /* 「未対応金融機関」はME側で金融機関名が取れなかった明細の受け皿名
    （例: 金融機関名「未対応金融機関」・口座名「財布」の現金手入力）。
    アカウントとしては不要なので、読み込み・同期のたびに自動で消し、
@@ -863,8 +873,10 @@ function applyCsvImport(imp){
   bump(t.date+"|"+t.amount+"|"+csvAccGroup(name));
  }
  const seenUuid=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
- let imported=0,duplicates=0,unassigned=0;
+ let imported=0,duplicates=0,unassigned=0,skippedExcluded=0;
  for(const s of imp.transactions){
+  // 初期化済みアカウント（PayPay残高・楽天カード）は再取り込みしない
+  if((data.csvExcludedAccounts||[]).includes(s.accountName)){skippedExcluded++;continue}
   if(s.csvUuid&&seenUuid.has(s.csvUuid)){duplicates++;continue}
   const key=s.date+"|"+s.amount+"|"+csvAccGroup(s.accountName);
   if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
@@ -891,18 +903,91 @@ function applyCsvImport(imp){
   .map(a=>a.name);
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  data.csvImports.push(imp.id);
- const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
+ const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,skippedExcluded,
   excludedAccounts:imp.excludedAccountCount||0,unassigned,
   addedAccounts,addedCategories:[...new Set(addedCategories)],
   balanceMatched:mismatched.length===0,mismatched};
  data.csvImportResult=result;
  return result;
 }
+/* アカウント明細の初期化（同期ペイロードの accountReset、一度だけ適用）。
+   対象アカウントの明細を全て削除して残高を0にし、アカウント自体は残す。
+   振替で相手側アカウントがある明細は、相手の残高を変えないよう
+   対象側だけ切り離して残す。実行前の全体は data.resetBackup に控える。
+   syncExclude 指定分は以後ME同期で明細・残高を取り込まない。 */
+function applyAccountReset(reset){
+ if(!reset||!reset.id||!Array.isArray(reset.accounts))return null;
+ if(!Array.isArray(data.accountResets))data.accountResets=[];
+ if(data.accountResets.includes(reset.id))return null; // 適用済み
+ const{importBackup:_ib,resetBackup:_rb,...snapshot}=data;
+ data.resetBackup={resetId:reset.id,at:new Date().toISOString(),
+  data:JSON.parse(JSON.stringify(snapshot))};
+ // 対象アカウント（無ければ空で作って残す）
+ const targets=reset.accounts.map(name=>{
+  let a=accByName(name);
+  if(!a){a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,
+   meNames:[],initialBalance:0,meBalance:null};data.accounts.push(a)}
+  return a;
+ });
+ const targetIds=new Set(targets.map(a=>a.id));
+ const targetNames=new Set();
+ for(const a of targets){targetNames.add(a.name);for(const n of a.meNames||[])targetNames.add(n)}
+ const otherBefore=new Map(data.accounts.filter(a=>!targetIds.has(a.id))
+  .map(a=>[a.id,accBalance(a)]));
+ const deleted={};for(const a of targets)deleted[a.name]=0;
+ let deletedTotal=0,detached=0;
+ if(!Array.isArray(data.deletedTxMeIds))data.deletedTxMeIds=[];
+ const deletedMeIds=new Set(data.deletedTxMeIds);
+ const kept=[];
+ for(const t of data.transactions){
+  const srcAcc=accById(t.accountId),dstAcc=accById(t.toAccountId);
+  const srcTarget=targetIds.has(t.accountId)||(!srcAcc&&targetNames.has(t.accountName));
+  const dstTarget=targetIds.has(t.toAccountId)||(!dstAcc&&targetNames.has(t.toAccountName));
+  if(!srcTarget&&!dstTarget){kept.push(t);continue}
+  if(t.meId)deletedMeIds.add(t.meId); // 同期で復活させない
+  const countFor=acc=>{if(acc&&targetIds.has(acc.id))deleted[acc.name]++;
+   else{const n=srcTarget&&!dstTarget?t.accountName:t.toAccountName;
+    const a=targets.find(x=>x.name===n||(x.meNames||[]).includes(n));if(a)deleted[a.name]++}};
+  // 振替で相手側が対象外なら、相手の残高を変えないよう対象側だけ切り離す
+  if(srcTarget!==dstTarget&&(t.type==="transfer"||t.excluded)&&
+     ((srcTarget&&dstAcc&&!targetIds.has(dstAcc.id))||(dstTarget&&srcAcc&&!targetIds.has(srcAcc.id)))){
+   if(srcTarget){countFor(srcAcc);t.accountId=null}
+   else{countFor(dstAcc);t.toAccountId=null}
+   detached++;deletedTotal++;kept.push(t);continue;
+  }
+  if(srcTarget)countFor(srcAcc);
+  if(dstTarget)countFor(dstAcc);
+  deletedTotal++;
+ }
+ data.transactions=kept;
+ data.deletedTxMeIds=[...deletedMeIds];
+ // 残高を0に初期化（初期残高・ME残高・調整額を全て消す）
+ for(const a of targets){
+  a.initialBalance=0;a.meBalance=null;delete a.meBalanceDate;a.balanceOffset=0;
+  if((reset.syncExclude||[]).includes(a.name))rememberSyncExcluded(a);
+ }
+ // CSV再取り込みでも戻らないよう対象名を控える
+ if(!Array.isArray(data.csvExcludedAccounts))data.csvExcludedAccounts=[];
+ for(const a of targets)if(!data.csvExcludedAccounts.includes(a.name))
+  data.csvExcludedAccounts.push(a.name);
+ const balances={};for(const a of targets)balances[a.name]=accBalance(a);
+ const otherMatched=data.accounts.filter(a=>otherBefore.has(a.id))
+  .every(a=>accBalance(a)===otherBefore.get(a.id));
+ data.accountResets.push(reset.id);
+ const result={id:reset.id,at:new Date().toISOString(),deleted,deletedTotal,detached,
+  balances,zeroed:Object.values(balances).every(v=>v===0),otherMatched};
+ data.accountResetResult=result;
+ return result;
+}
 function mergeSync(sync){
  purgeUnsupportedAccount();
  let added=0,updated=0;
  const byMe=new Map(data.transactions.filter(t=>t.meId).map(t=>[t.meId,t]));
+ const deletedMeIds=new Set(data.deletedTxMeIds||[]);
  for(const s of sync.transactions||[]){
+  // 初期化済みアカウントの明細と、削除済み明細は同期で復活させない
+  if(isSyncExcludedName(s.accountName)||isSyncExcludedName(s.subAccountName)||
+     deletedMeIds.has(s.meId))continue;
   const acc=resolveSyncAccount(s.accountName,s.subAccountName);
   // 「未対応金融機関」で口座名が一致した明細は、紐付け先のアカウント名で持つ
   const accName=acc&&s.accountName===UNSUPPORTED_ACC?acc.name:s.accountName;
@@ -932,7 +1017,7 @@ function mergeSync(sync){
  // 同名口座の複数残高(証券等)はpayload内で合算してから上書き（再マージで累積しない）
  const balSum=new Map();
  for(const b of sync.balances||[]){
-  if(isDeletedAccount(b.name))continue;
+  if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
   const a=accByName(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
@@ -942,7 +1027,8 @@ function mergeSync(sync){
  data.lastSync=sync.generatedAt||new Date().toISOString();
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
- return{added,updated,csvImported:csv?csv.imported:0,csv};
+ const reset=applyAccountReset(sync.accountReset); // CSV取り込み後に初期化を一度だけ
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -974,7 +1060,8 @@ window.tapSync=async()=>{
   lastAutoSyncAt=Date.now();
   if(!sync){hideSyncInd();toast("同期データがまだありません");return}
   const r=mergeSync(sync);data.seeded=true;save();
-  if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
+  if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない
   if(!$("#modal").innerHTML)render();
   showSyncInd("同期しました",1400);
@@ -995,10 +1082,11 @@ async function autoSync(force){
   if(!sync){hideSyncInd();return null}
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
-  if(r.added||r.updated||r.csvImported||first)save();
+  if(r.added||r.updated||r.csvImported||r.reset||first)save();
   // 入力中（モーダル表示中）は画面を作り直さない
   if(!$("#modal").innerHTML)render();
-  if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
+  if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
   showSyncInd("同期しました",1400);
   return r;
@@ -1902,6 +1990,9 @@ function viewSettings(){
  (data.csvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">毎日家計簿CSV取り込み：'+
   data.csvImportResult.imported+'件（重複除外'+data.csvImportResult.duplicates+'件・残高'+
   (data.csvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
+ (data.accountResetResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント初期化：'+
+  Object.entries(data.accountResetResult.deleted||{}).map(([n,c])=>esc(n)+" "+c+"件削除").join("・")+
+  '（残高'+(data.accountResetResult.zeroed?"0":"未初期化")+'）</p>':"")+
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
 }
 function viewFixed(){
