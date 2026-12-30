@@ -1493,7 +1493,7 @@ async function autoSync(force){
   if(!sync){hideSyncInd();return null}
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
-  if(r.added||r.updated||r.csvImported||r.reset||r.del||r.dedupe||r.remove||r.restore||first)save();
+  save(); // 残高履歴・残高だけの更新も次回起動時に残るよう毎回保存する
   // 入力中（モーダル表示中）は画面を作り直さない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
   if(debitDetailOpen){render();openMonthlyDebitDetail()}
@@ -1992,7 +1992,8 @@ function monthlyDebitSummary(dateOverride){
     - 三井住友カード: カード利用残高の引き落とし日前後の減少分（期間中の利用分を加算）
     - 楽天カード: 銀行残高の減少分のうち、明細で説明できる分と三井住友カード分を
       引いた残り（利用明細は初期化済みのため、実績額をそのまま合計として扱う）
-    明細の実績が既にあるカードでは推定しない（二重差し引き防止）。 */
+    明細の実績が一部ある場合も、推定額に足りない分だけ補う
+    （実績が推定額以上なら足さないので二重差し引きにはならない）。 */
  const hist=data.balanceHistory||[];
  const addDays=(ds,n)=>{const d=new Date(ds+"T00:00:00");d.setDate(d.getDate()+n);
   return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
@@ -2003,10 +2004,10 @@ function monthlyDebitSummary(dateOverride){
  let smbcDerived=0,smbcDerivedDate=null;
  {
   const g=groupOf("smbccard"),due=dueDateOf(26);
-  if(g.paid===0&&today>=due){
+  if(today>=due){
    const before=balBefore("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
    const after=balOnAfter("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
-   if(before&&after&&after.date<=addDays(due,4)&&before.date>=addDays(due,-7)){
+   if(before&&after&&after.date<=addDays(due,7)&&before.date>=addDays(due,-14)){
     let usage=0;
     for(const t of data.transactions){
      if(t.source!=="me"||!isCounted(t)||t.date<=before.date||t.date>after.date)continue;
@@ -2015,20 +2016,23 @@ function monthlyDebitSummary(dateOverride){
       usage+=t.type==="income"?-t.amount:t.amount;
     }
     const payment=Math.abs(before.amount)-Math.abs(after.amount)+usage;
-    if(payment>0){g.paid+=payment;smbcDerived=payment;smbcDerivedDate=after.date;
-     cardDebits.push({date:after.date,amount:payment,bank:"三井住友銀行",key:"smbccard",estimated:true})}
+    if(payment>0){smbcDerived=payment;smbcDerivedDate=after.date;
+     const topUp=Math.max(0,payment-g.paid);
+     if(topUp>0){g.paid+=topUp;
+      cardDebits.push({date:after.date,amount:topUp,bank:"三井住友銀行",key:"smbccard",estimated:true})}}
    }
   }
  }
  {
   const g=groupOf("楽天カード"),due=dueDateOf(27);
-  if(g.paid===0&&today>=due){
+  if(today>=due){
    const before=balBefore("三井住友銀行","普通預金",due);
    const after=balOnAfter("三井住友銀行","普通預金",due);
-   if(before&&after&&after.date<=addDays(due,4)&&before.date>=addDays(due,-7)){
+   if(before&&after&&after.date<=addDays(due,7)&&before.date>=addDays(due,-14)){
     let knownNet=0;
     for(const t of data.transactions){
      if(t.source==="csv"||t.date<=before.date||t.date>after.date)continue;
+     if(cardDebitGroup(t)!==null)continue; // カード引き落とし自体は差し引かない
      const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
      if(name!=="三井住友銀行")continue;
      knownNet+=t.type==="income"?-t.amount:t.amount;
@@ -2037,8 +2041,10 @@ function monthlyDebitSummary(dateOverride){
     if(smbcDerivedDate&&smbcDerivedDate>before.date&&smbcDerivedDate<=after.date)
      remainder-=smbcDerived;
     if(remainder>0){
-     g.total=Math.max(g.total,remainder);g.paid+=remainder;
-     cardDebits.push({date:after.date,amount:remainder,bank:"三井住友銀行",key:"楽天カード",estimated:true});
+     g.total=Math.max(g.total,remainder);
+     const topUp=Math.max(0,remainder-g.paid);
+     if(topUp>0){g.paid+=topUp;
+      cardDebits.push({date:after.date,amount:topUp,bank:"三井住友銀行",key:"楽天カード",estimated:true})}
     }
    }
   }
