@@ -1047,7 +1047,7 @@ async function pullSync(){
  return row?row.payload:null;
 }
 /* 自動同期: 起動・ログイン時と、裏から戻った時に最新分を取り込む（ME側の取得は1時間ごとのまま） */
-let syncing=false,lastAutoSyncAt=0,syncIndTimer=null;
+let syncing=false,lastAutoSyncAt=0,syncIndTimer=null,debitDetailOpen=false;
 function showSyncInd(msg,holdMs){
  const el=$("#syncInd");if(!el)return;
  clearTimeout(syncIndTimer);el.textContent=msg;el.classList.add("on");
@@ -1069,8 +1069,10 @@ window.tapSync=async()=>{
   const r=mergeSync(sync);data.seeded=true;save();
   if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
-  // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない
-  if(!$("#modal").innerHTML)render();
+  // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない。
+  // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
+  if(debitDetailOpen){render();openMonthlyDebitDetail()}
+  else if(!$("#modal").innerHTML)render();
   showSyncInd("同期しました",1400);
  }catch(e){
   console.warn("sync",e&&e.message);hideSyncInd();toast("同期データを取得できませんでした");
@@ -1090,8 +1092,10 @@ async function autoSync(force){
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
   if(r.added||r.updated||r.csvImported||r.reset||first)save();
-  // 入力中（モーダル表示中）は画面を作り直さない
-  if(!$("#modal").innerHTML)render();
+  // 入力中（モーダル表示中）は画面を作り直さない。
+  // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
+  if(debitDetailOpen){render();openMonthlyDebitDetail()}
+  else if(!$("#modal").innerHTML)render();
   if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
@@ -1333,7 +1337,7 @@ window.openSearch=()=>{
  (hits.slice(0,100).map(t=>txRow(t)).join("")||'<div class="empty">ありません</div>')+
  '</div><button class="btn btn-sub" onclick="closeModal()">閉じる</button></div></div>';
 };
-window.closeModal=()=>{$("#modal").innerHTML=""};
+window.closeModal=()=>{debitDetailOpen=false;$("#modal").innerHTML=""};
 
 /* ---------- accounts ---------- */
 function txAccDelta(t,a){
@@ -1478,7 +1482,9 @@ window.accDragStart=(e,id)=>{
    カード払いの固定支出は入れない（先月分は先月のクレカ利用分に含まれ、
    今月分は来月の引き落としになるため）。他の銀行引き落としの固定支出も入れない。
    当月に実際に引き落とされた分は差し引いて、残額だけを表示する。
-   月が変われば対象月も自動で切り替わる。 */
+   月が変われば対象月も自動で切り替わる。
+   先月日付の明細は到着タイミングによらず拾うので、月末締め後に遅れて
+   MEへ反映された分も、同期で入った時点でクレカ分へ加算される。 */
 function isCreditCardName(name){
  const n=String(name||"");
  if(!n||n.includes("ポイント")||n.includes("残高"))return false;
@@ -1595,6 +1601,7 @@ function monthlyDebitSummary(dateOverride){
   remaining:cardRemaining+fixedRemaining};
 }
 window.openMonthlyDebitDetail=()=>{
+ debitDetailOpen=true;
  const s=monthlyDebitSummary();
  const[y,m]=s.ym.split("-").map(Number);
  const[py,pm]=s.prevYM.split("-").map(Number);
@@ -1631,7 +1638,8 @@ window.openMonthlyDebitDetail=()=>{
  '<div class="sec">固定支出分（三井住友銀行のみ・残り '+fmt(s.fixedRemaining)+"）</div>"+
  '<div class="rows">'+fixedRows+"</div>"+
  '<p class="debit-note">先月1日〜先月末のクレカ利用分と、今月の固定支出のうち'+
- "三井住友銀行引き落とし分だけを合計しています。実際に引き落とされた分は差し引かれて残額が減ります。"+
+ "三井住友銀行引き落とし分だけを合計しています。先月分が遅れて反映された明細も、同期で入った時点で加算されます。"+
+ "実際に引き落とされた分は差し引かれて残額が減ります。"+
  "来月1日になると、対象は来月分に自動で切り替わります。"+
  (excluded.length?"<br>"+excluded.join("<br>"):"")+"</p>"+
  '<button class="btn btn-sub" onclick="closeModal()">閉じる</button>'+
