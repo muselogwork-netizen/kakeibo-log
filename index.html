@@ -2,8 +2,8 @@
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
 <title>家計簿</title>
-<link rel="manifest" href="manifest.json?v=1">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=1">
+<link rel="manifest" href="manifest.json?v=61">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=61">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="家計簿">
@@ -496,8 +496,6 @@ function defaultData(){return{
   {id:"acc_rakutenbank",name:"楽天銀行",icon:"bank",excludeAsset:false,meNames:["楽天銀行"],initialBalance:0,meBalance:null},
   {id:"acc_rakutensec",name:"楽天証券",icon:"chart",excludeAsset:false,meNames:["楽天証券"],initialBalance:0,meBalance:null},
   {id:"acc_smbccard",name:"三井住友カード",icon:"card",excludeAsset:false,liability:true,meNames:["三井住友カード (SMBC ID)"],initialBalance:0,meBalance:null},
-  {id:"acc_olive",name:"Oliveクレジットカード",icon:"card",excludeAsset:false,liability:true,meNames:[],initialBalance:0,meBalance:null},
-  {id:"acc_amazon",name:"Amazonマスターカード",icon:"card",excludeAsset:false,liability:true,meNames:[],initialBalance:0,meBalance:null},
   {id:"acc_paypaycard",name:"PayPayカード",icon:"card",excludeAsset:false,liability:true,meNames:["PayPayカード"],initialBalance:0,meBalance:null},
   {id:"acc_rakutencard",name:"楽天カード",icon:"card",excludeAsset:false,liability:true,meNames:["楽天カード"],initialBalance:0,meBalance:null},
  ],
@@ -524,12 +522,12 @@ function normalizeBudget(){
 function fx(name,amount,day,cat,acc){return{id:"fx_"+name,name,amount,day,type:"expense",categoryName:cat,accountName:acc,group:"monthly",overrides:{}}}
 function defaultFixed(){return[
  fx("iCloud",180,7,"日用品","三井住友カード"),
- fx("タイムズカーシェア",880,10,"車","Oliveクレジットカード"),
- fx("UQモバイル",5249,10,"日用品","Oliveクレジットカード"),
- fx("Amazonプライム",600,10,"趣味娯楽","Amazonマスターカード"),
- fx("エニタイムフィットネス",7865,14,"健康美容","Oliveクレジットカード"),
+ fx("タイムズカーシェア",880,10,"車","三井住友カード"),
+ fx("UQモバイル",5249,10,"日用品","三井住友カード"),
+ fx("Amazonプライム",600,10,"趣味娯楽","三井住友カード"),
+ fx("エニタイムフィットネス",7865,14,"健康美容","三井住友カード"),
  fx("Claude",3000,18,"仕事","三井住友カード"),
- fx("Spotify",1080,24,"趣味娯楽","Oliveクレジットカード"),
+ fx("Spotify",1080,24,"趣味娯楽","三井住友カード"),
  fx("Nintendo Online",400,26,"趣味娯楽","三井住友カード"),
  fx("国民健康保険料",42900,29,"税金","三井住友銀行"),
  fx("国民年金",17860,"end","税金","三井住友銀行"),
@@ -612,7 +610,12 @@ function purgeUnsupportedAccount(){
 }
 /* 同期明細のアカウント解決。「未対応金融機関」はアカウントを作らず、
    口座名（subAccountName）が既存アカウントと一致する時だけそこに紐付ける */
+const NONE_ACC="なし"; // ME手入力明細の受け皿名。アカウントは作らない
 function resolveSyncAccount(accountName,subAccountName){
+ if(accountName===NONE_ACC)return null;
+ // Olive/Amazonは三井住友カードに集約（アカウント削除後も明細取り込みは止めない）
+ if(csvAccGroup(accountName)==="smbccard")
+  return accByName("三井住友カード")||ensureAccount("三井住友カード");
  if(accountName===UNSUPPORTED_ACC){
   if(!subAccountName||subAccountName===UNSUPPORTED_ACC)return null;
   const a=accByName(subAccountName);
@@ -621,7 +624,9 @@ function resolveSyncAccount(accountName,subAccountName){
  return ensureAccount(accountName);
 }
 function ensureAccount(name){
- if(name===UNSUPPORTED_ACC)return null; // 同期取り込みでも作らない
+ if(name===UNSUPPORTED_ACC||name===NONE_ACC)return null; // 同期取り込みでも作らない
+ if(csvAccGroup(name)==="smbccard"&&name!=="三井住友カード")
+  return accByName("三井住友カード")||ensureAccount("三井住友カード");
  let a=accByName(name); if(a)return a;
  if(isDeletedAccount(name))return null; // 削除済みアカウントは同期で復活させない
  a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,meNames:[name],initialBalance:0,meBalance:null};
@@ -986,6 +991,80 @@ function applyAccountReset(reset){
  data.accountResetResult=result;
  return result;
 }
+/* アカウント削除（同期ペイロードの accountDelete、一度だけ適用）。
+   Olive/Amazonマスターは三井住友カードに集約されているため、明細は消さず
+   三井住友カードへ移し、調整額（balanceOffset）で三井住友カードの残高を
+   削除前と同額に戻す。「なし」（ME手入力の受け皿）は明細をアカウント未設定で残す。
+   削除済みとして記録し、同期・CSV再取り込みでアカウントが復活しないようにする。
+   実行前の全体は data.deleteBackup に控える。 */
+function applyAccountDelete(del){
+ if(!del||!del.id||!Array.isArray(del.accounts))return null;
+ if(!Array.isArray(data.accountDeletes))data.accountDeletes=[];
+ if(data.accountDeletes.includes(del.id))return null; // 適用済み
+ const{importBackup:_ib,resetBackup:_rb,deleteBackup:_db,...snapshot}=data;
+ data.deleteBackup={deleteId:del.id,at:new Date().toISOString(),
+  data:JSON.parse(JSON.stringify(snapshot))};
+ const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ const moved={},detached={},fixedRenamed={};
+ const removed=[];
+ for(const spec of del.accounts){
+  const target=data.accounts.find(a=>a.name===spec.name)||accByName(spec.name);
+  const dest=spec.moveTo?accByName(spec.moveTo):null;
+  moved[spec.name]=0;detached[spec.name]=0;fixedRenamed[spec.name]=0;
+  const targetNames=new Set([spec.name,...(spec.meNames||[]),
+   ...(target?target.meNames||[]:[])]);
+  // 明細の移し替え／切り離し（アカウント未設定でも名前が一致する分も対象）
+  for(const t of data.transactions){
+   const srcHit=(target&&t.accountId===target.id)||
+    (!accById(t.accountId)&&targetNames.has(t.accountName));
+   const dstHit=(target&&t.toAccountId===target.id)||
+    (!accById(t.toAccountId)&&targetNames.has(t.toAccountName));
+   if(srcHit){
+    if(dest){t.accountId=dest.id;
+     if(!t.subAccountName)t.subAccountName=spec.name; // 元カード名を控える
+     t.accountName=dest.name;moved[spec.name]++}
+    else{t.accountId=null;t.accountName="";t.subAccountName=null;detached[spec.name]++}
+   }
+   if(dstHit){
+    if(dest){t.toAccountId=dest.id;
+     if(!t.toSubAccountName)t.toSubAccountName=spec.name;
+     t.toAccountName=dest.name;moved[spec.name]++}
+    else{t.toAccountId=null;t.toAccountName="";t.toSubAccountName=null;detached[spec.name]++}
+   }
+  }
+  // 固定収支・固定振替のアカウント名も移し先へ（無ければ空にする）
+  for(const f of data.fixed||[])if(targetNames.has(f.accountName)){
+   f.accountName=dest?dest.name:"";fixedRenamed[spec.name]++}
+  for(const f of data.fixedTransfers||[]){
+   if(targetNames.has(f.fromAccountName)){f.fromAccountName=dest?dest.name:"";fixedRenamed[spec.name]++}
+   if(targetNames.has(f.toAccountName)){f.toAccountName=dest?dest.name:"";fixedRenamed[spec.name]++}
+  }
+  // 移し先の残高を削除前と同額に戻す（明細金額は変えない）
+  if(dest&&before.has(dest.id)){
+   const delta=accBalance(dest)-before.get(dest.id);
+   if(delta!==0)dest.balanceOffset=(dest.balanceOffset||0)-delta;
+  }
+  // 削除済みとして記録（同期で復活させない）。移し先がある分はCSV再取り込みを
+  // 止めない（resolveAccで三井住友カードへ入る）。移し先が無い分だけCSV除外。
+  const tomb={name:spec.name,meNames:[...new Set([...(target?target.meNames||[]:[]),
+   ...(spec.meNames||[])])]};
+  if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
+  data.deletedAccounts=data.deletedAccounts.filter(d=>(typeof d==="string"?d:d&&d.name)!==spec.name);
+  data.deletedAccounts.push(tomb);
+  if(!dest){
+   if(!Array.isArray(data.csvExcludedAccounts))data.csvExcludedAccounts=[];
+   if(!data.csvExcludedAccounts.includes(spec.name))data.csvExcludedAccounts.push(spec.name);
+  }
+  if(target){data.accounts=data.accounts.filter(a=>a.id!==target.id);removed.push(spec.name)}
+ }
+ const otherMatched=data.accounts.filter(a=>before.has(a.id))
+  .every(a=>accBalance(a)===before.get(a.id));
+ data.accountDeletes.push(del.id);
+ const result={id:del.id,at:new Date().toISOString(),removed,moved,detached,
+  fixedRenamed,otherMatched};
+ data.accountDeleteResult=result;
+ return result;
+}
 function mergeSync(sync){
  purgeUnsupportedAccount();
  let added=0,updated=0;
@@ -997,7 +1076,8 @@ function mergeSync(sync){
      deletedMeIds.has(s.meId))continue;
   const acc=resolveSyncAccount(s.accountName,s.subAccountName);
   // 「未対応金融機関」で口座名が一致した明細は、紐付け先のアカウント名で持つ
-  const accName=acc&&s.accountName===UNSUPPORTED_ACC?acc.name:s.accountName;
+  const accName=acc&&(s.accountName===UNSUPPORTED_ACC||csvAccGroup(s.accountName)==="smbccard")
+   ?acc.name:(s.accountName===NONE_ACC?"":s.accountName);
   const learned=data.descMap[s.memo];
   const catName=(s.type==="transfer"||s.excluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
@@ -1006,7 +1086,7 @@ function mergeSync(sync){
    if(!ex.edited){ // 手で直したものは上書きしない
     ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
     if(cat)ex.categoryId=cat.id; ex.accountId=acc?acc.id:null; ex.accountName=accName;
-    ex.subAccountName=s.subAccountName||null; ex.memo=s.memo; updated++;
+    ex.subAccountName=s.accountName===NONE_ACC?null:(s.subAccountName||null); ex.memo=s.memo; updated++;
    }else if(s.accountName===UNSUPPORTED_ACC&&acc&&(!ex.accountId||ex.accountName===UNSUPPORTED_ACC)){
     // 手修正済みでも、アカウント未設定の「未対応金融機関」明細だけは口座名で紐付け直す
     ex.accountId=acc.id;ex.accountName=acc.name;ex.subAccountName=s.subAccountName||null;updated++;
@@ -1016,7 +1096,7 @@ function mergeSync(sync){
   }else{
    data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:s.type,amount:s.amount,
     categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:accName,
-    subAccountName:s.subAccountName||null,memo:s.memo,
+    subAccountName:s.accountName===NONE_ACC?null:(s.subAccountName||null),memo:s.memo,
     source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:s.excluded,edited:false});
    added++;
   }
@@ -1035,7 +1115,8 @@ function mergeSync(sync){
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
  const reset=applyAccountReset(sync.accountReset); // CSV取り込み後に初期化を一度だけ
- return{added,updated,csvImported:csv?csv.imported:0,csv,reset};
+ const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1067,7 +1148,8 @@ window.tapSync=async()=>{
   lastAutoSyncAt=Date.now();
   if(!sync){hideSyncInd();toast("同期データがまだありません");return}
   const r=mergeSync(sync);data.seeded=true;save();
-  if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
+  else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
@@ -1091,12 +1173,13 @@ async function autoSync(force){
   if(!sync){hideSyncInd();return null}
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
-  if(r.added||r.updated||r.csvImported||r.reset||first)save();
+  if(r.added||r.updated||r.csvImported||r.reset||r.del||first)save();
   // 入力中（モーダル表示中）は画面を作り直さない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
   if(debitDetailOpen){render();openMonthlyDebitDetail()}
   else if(!$("#modal").innerHTML)render();
-  if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
+  else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
   showSyncInd("同期しました",1400);
@@ -2172,6 +2255,10 @@ function viewSettings(){
  (data.csvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">毎日家計簿CSV取り込み：'+
   data.csvImportResult.imported+'件（重複除外'+data.csvImportResult.duplicates+'件・残高'+
   (data.csvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
+ (data.accountDeleteResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント削除：'+
+  esc((data.accountDeleteResult.removed||[]).join("・")||"対象なし")+
+  '（明細は三井住友カードへ移動・他アカウント残高'+
+  (data.accountDeleteResult.otherMatched?"一致":"不一致")+'）</p>':"")+
  (data.accountResetResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント初期化：'+
   Object.entries(data.accountResetResult.deleted||{}).map(([n,c])=>esc(n)+" "+c+"件削除").join("・")+
   '（残高'+(data.accountResetResult.zeroed?"0":"未初期化")+'）</p>':"")+
