@@ -334,7 +334,7 @@ button.acc-form-row{width:100%;text-align:left}
 .budget-top{display:flex;align-items:center;gap:18px;margin:8px 2px 18px}
 .budget-ring{position:relative;width:132px;height:132px;flex:none}
 .budget-ring svg{width:132px;height:132px;transform:rotate(-90deg)}
-.budget-ring .pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:25px;font-weight:300;font-variant-numeric:tabular-nums}
+.budget-ring .pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:25px;font-weight:300;font-variant-numeric:tabular-nums;color:var(--ink)}
 .budget-sum{flex:1;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:9px 16px;align-items:baseline;font-variant-numeric:tabular-nums}
 .budget-sum .lb{color:var(--ink);font-size:15px;font-weight:600}
 .budget-sum .v{text-align:right;font-size:20px;font-weight:700;white-space:nowrap}
@@ -1887,7 +1887,7 @@ function viewBudget(){
   (overFrac>0?'<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="var(--red)" stroke-width="7" stroke-linecap="round"'+
   ' stroke-dasharray="'+(C*overFrac).toFixed(1)+" "+C.toFixed(1)+'"/>':"")+
   '</svg>'+
-  '<div class="pct'+(pct!=null&&pct>100?" red":"")+'">'+(pct==null?"--":Math.round(pct)+"%")+"</div></div>";
+  '<div class="pct">'+(pct==null?"--":Math.round(pct)+"%")+"</div></div>";
  const catNames=new Set(cats.map(c=>c.name));
  /* 支出が無いカテゴリも含める／含めないを設定できるよう全支出カテゴリを表示する */
  const spentRows=cats.map(c=>({name:c.name,icon:catIcon(c),spent:spentByCat[c.name]||0}))
@@ -1915,7 +1915,7 @@ function viewBudget(){
  '<div class="budget-sum">'+
  '<span class="lb">予算</span><span class="v tap" onclick="openBudgetEdit()">'+fmt(budgetTotal)+' <span class="mut" style="font-size:14px">›</span></span>'+
  '<span class="lb">支出</span><span class="v red">'+fmt(spent)+"</span>"+
- '<span class="lb">残り</span><span class="v '+(remain<0?"red":"green")+'">'+fmt(remain)+"</span>"+
+ '<span class="lb">残り</span><span class="v blue">'+fmt(remain)+"</span>"+
  "</div></div>"+
  '<div class="budget-cat-head"><span>カテゴリ別支出</span><span>合計：'+fmt(spent)+"</span></div>"+
  '<div>'+rows+"</div>"+
