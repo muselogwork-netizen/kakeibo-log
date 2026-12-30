@@ -328,6 +328,8 @@ img,svg,table{max-width:100%}
 .acc-form-row .lb{flex:none}
 .acc-form-row input[type="text"],.acc-form-row input[type="number"]{margin-left:auto;min-width:0;flex:1;text-align:right;background:none;border:0;outline:none;font-size:16px!important}
 .acc-form-row input::placeholder{color:var(--mut)}
+.acc-form-row select{margin-left:auto;min-width:0;max-width:65%;background:none;border:0;outline:none;text-align:right;color:var(--ink)}
+.acc-form-row .switch{margin-left:auto}
 .acc-form-row .chev{color:var(--mut);flex:none;font-size:16px}
 .acc-form-note{color:var(--mut);font-size:12px;margin:-6px 2px 14px;line-height:1.6}
 .acc-icon-cur{margin-left:auto;width:40px;height:40px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;color:#fff;flex:none}
@@ -1358,7 +1360,10 @@ function mergeSyncTxBalances(sync,onlyNames){
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
   const ex=byMe.get(s.meId);
   if(ex){
-   if(!ex.edited&&ex.source!=="manual"){ // 手入力・編集済み明細は同期で一切触らない
+   if(ex.cardDebitKey&&!ex.edited){
+    // 振替に直したカード引き落とし明細: 金額・日付だけMEに合わせ、経路は守る
+    ex.date=s.date;ex.amount=s.amount;ex.memo=s.memo;updated++;
+   }else if(!ex.edited&&ex.source!=="manual"){ // 手入力・編集済み明細は同期で一切触らない
     ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
     if(cat)ex.categoryId=cat.id; ex.accountId=acc?acc.id:null; ex.accountName=accName;
     ex.subAccountName=s.accountName===NONE_ACC?null:(s.subAccountName||null); ex.memo=s.memo; updated++;
@@ -1434,7 +1439,12 @@ function mergeSync(sync){
  if(!dRestored)restoreDPointAccount();
  for(const[id,v]of pointSum){const a=accById(id);
   a.meBalance=v.sum;a.meBalanceDate=v.date}
- return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore};
+ // カード引き落とし振替明細: Web明細照合の金額修正を取り込み、
+ // 推定・実績から振替明細を自動生成／更新する（手修正・手削除は尊重）
+ const debitCorrected=applyCardDebitCorrections(sync);
+ const debitTransfers=ensureCardDebitTransfers();
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,
+  debitCorrected,debitTransfers};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1753,12 +1763,15 @@ function txAccDelta(t,a){
  return d;
 }
 function accBalance(a){
- const manual=data.transactions.filter(t=>t.source!=="me")
+ // balanceNeutral（カード引き落とし振替等）はME残高に既に反映済みの動きなので、
+ // 残高計算には入れない（明細としては残るが残高が二重に減らない）
+ const manual=data.transactions.filter(t=>t.source!=="me"&&!t.balanceNeutral)
   .reduce((s,t)=>s+txAccDelta(t,a),0);
  // balanceOffset: CSV取り込み等で過去明細を入れた時に、現在の残高が
  // 取り込み前と変わらないよう差し引きする調整額（初期残高の調整に相当）
  if(a.meBalance!=null)return a.meBalance+manual+(a.balanceOffset||0);
- const all=data.transactions.reduce((s,t)=>s+txAccDelta(t,a),0);
+ const all=data.transactions.filter(t=>!t.balanceNeutral)
+  .reduce((s,t)=>s+txAccDelta(t,a),0);
  return (a.initialBalance||0)+all+(a.balanceOffset||0);
 }
 let accSort={on:false};
@@ -1897,7 +1910,53 @@ function isCreditCardName(name){
  return n.includes("カード")||/olive|amazonマスター/i.test(n);
 }
 function isCreditCardAccount(a){
- return !!a&&(!!a.liability||isCreditCardName(a.name)||(a.meNames||[]).some(isCreditCardName));
+ if(!a)return false;
+ if(a.accountType==="credit")return true;
+ if(a.accountType==="normal")return false; // 手で通常に変えたら尊重する
+ return !!a.liability||isCreditCardName(a.name)||(a.meNames||[]).some(isCreditCardName);
+}
+/* クレカ設定（支払口座・締め日・支払日・土日祝・自動支払）。
+   アカウント編集で設定でき、未設定の既存カードは現行前提を初期値にする:
+   三井住友カード・楽天カード=三井住友銀行／月末締め／26日／後ろ倒し、
+   PayPayカード=PayPay銀行／月末締め／27日／後ろ倒し */
+function cardSettingsOf(a){
+ const name=a?a.name:"";
+ const def=name==="PayPayカード"
+  ?{paymentAccountName:"PayPay銀行",closingDay:"end",paymentDay:27,holidayShift:"after",autoPay:true}
+  :{paymentAccountName:"三井住友銀行",closingDay:"end",paymentDay:26,holidayShift:"after",autoPay:true};
+ if(!a)return def;
+ const payAcc=(a.paymentAccountId&&accById(a.paymentAccountId))||
+  accByName(a.paymentAccountName||def.paymentAccountName);
+ return{
+  paymentAccountId:payAcc?payAcc.id:null,
+  paymentAccountName:payAcc?payAcc.name:(a.paymentAccountName||def.paymentAccountName),
+  closingDay:a.closingDay!=null?a.closingDay:def.closingDay,
+  paymentDay:a.paymentDay!=null?a.paymentDay:def.paymentDay,
+  holidayShift:a.holidayShift||def.holidayShift,
+  autoPay:a.autoPay!==false};
+}
+function cardAccountForGroup(key){
+ if(key==="smbccard")return findSmbcCardAccount();
+ return accByName(key)||data.accounts.find(a=>isCreditCardAccount(a)&&
+  cardGroupKey(a.name)===key)||null;
+}
+function cardDueDate(ym,settings){
+ const[y,m]=ym.split("-").map(Number),last=daysInMonth(y,m);
+ const day=settings.paymentDay==="end"?last:
+  Math.min(Math.max(Number(settings.paymentDay)||26,1),last);
+ return applyWeekendShift(dateStr(y,m,day),settings.holidayShift);
+}
+/* 支払月ymに対する利用期間（締め日まで）。月末締めなら先月1日〜先月末 */
+function cardUsagePeriod(ym,settings){
+ const prevYM=shiftYM(ym,-1),prev2YM=shiftYM(ym,-2);
+ const closeDate=baseYM=>{
+  const[y,m]=baseYM.split("-").map(Number),last=daysInMonth(y,m);
+  const day=settings.closingDay==="end"?last:
+   Math.min(Math.max(Number(settings.closingDay)||last,1),last);
+  return dateStr(y,m,day)};
+ const end=closeDate(prevYM);
+ const start=addDaysStr(closeDate(prev2YM),1);
+ return{start,end};
 }
 function txAccountLabel(t){
  const a=accById(t.accountId);
@@ -1925,9 +1984,9 @@ function cardDebitGroup(t){
  if(t.meSubcategory==="カード引き落とし"||memo.includes("カード引き落とし"))return"";
  return null;
 }
-function monthlyDebitSummary(dateOverride){
+function monthlyDebitSummary(dateOverride,ymOverride){
  const today=dateOverride||todayStr();
- const ym=ymOf(today),prevYM=shiftYM(ym,-1);
+ const ym=ymOverride||ymOf(today),prevYM=shiftYM(ym,-1);
  // クレカ分: 先月の利用明細（支出−返金等の収入）。三井住友系は集約して合算
  const groups=new Map();
  const groupOf=key=>{
@@ -1943,14 +2002,28 @@ function monthlyDebitSummary(dateOverride){
   if(!(a?isCreditCardAccount(a):isCreditCardName(name))&&!isCreditCardName(sub))return null;
   return cardGroupKey(isCreditCardName(sub)&&csvAccGroup(sub)==="smbccard"?sub:name);
  };
+ // 利用期間はカードごとの締め日で決まる（月末締めなら先月1日〜先月末）
+ const periodOf=key=>{
+  const g=groupOf(key);
+  if(!g._period){
+   g.account=cardAccountForGroup(key);
+   g.settings=cardSettingsOf(g.account);
+   g._period=cardUsagePeriod(ym,g.settings);
+  }
+  return g._period;
+ };
  const meCardGroups=new Set();
  for(const t of data.transactions){
-  if(ymOf(t.date)!==prevYM||!isCounted(t)||t.source!=="me")continue;
-  const key=cardKeyOf(t);if(key)meCardGroups.add(key);
+  if(!isCounted(t)||t.source!=="me")continue;
+  const key=cardKeyOf(t);if(!key)continue;
+  const per=periodOf(key);
+  if(t.date>=per.start&&t.date<=per.end)meCardGroups.add(key);
  }
  for(const t of data.transactions){
-  if(ymOf(t.date)!==prevYM||!isCounted(t))continue;
+  if(!isCounted(t))continue;
   const key=cardKeyOf(t);if(!key)continue;
+  const per=periodOf(key);
+  if(t.date<per.start||t.date>per.end)continue;
   if(t.source==="csv"&&meCardGroups.has(key))continue; // 二重計上防止
   groupOf(key).total+=t.type==="income"?-t.amount:t.amount;
  }
@@ -1963,7 +2036,8 @@ function monthlyDebitSummary(dateOverride){
   const key=cardDebitGroup(t);
   if(key===null)continue;
   const src=accById(t.accountId);
-  const rec={date:t.date,amount:t.amount,bank:src?src.name:txAccountLabel(t),key};
+  const rec={date:t.date,amount:t.amount,bank:src?src.name:txAccountLabel(t),key,
+   estimated:!!t.cardDebitEstimated,txId:t.id};
   cardDebits.push(rec);
   if(key)groupOf(key).paid+=t.amount;else unknownDebits.push(rec);
  }
@@ -1978,14 +2052,14 @@ function monthlyDebitSummary(dateOverride){
   }
   if(left>0)groupOf("smbccard").paid+=left; // 超過分も引き落とし済みとして見せる
  }
- const dueDateOf=day=>{
-  let[y,m]=ym.split("-").map(Number);
-  let d=new Date(y,m-1,day);
-  const fmtD=dt=>dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
-  while(d.getDay()===0||d.getDay()===6||isJpHoliday(fmtD(d)))d.setDate(d.getDate()+1);
-  return fmtD(d);
+ const dueDateOf=key=>{
+  const g=groupOf(key);
+  if(!g.settings){g.account=cardAccountForGroup(key);g.settings=cardSettingsOf(g.account)}
+  return cardDueDate(ym,g.settings);
  };
- const dueDayOf=key=>(key==="PayPayカード"||key==="楽天カード")?27:26;
+ // 手で直した振替明細があるカードは、推定で上乗せしない
+ const editedDebitKeys=new Set(data.transactions
+  .filter(t=>t.cardDebitKey&&t.edited).map(t=>t.cardDebitKey));
  /* MEコネクタは振替明細を返さないため、銀行からのカード引き落とし明細
     （ラクテンカードサービス／ミツイスミトモカード等）は届かない。
     残高履歴の変動から実績を推定して反映する:
@@ -2003,7 +2077,7 @@ function monthlyDebitSummary(dateOverride){
   for(const h of hist)if(h.name===name&&h.category===cat&&h.date>=date&&(!r||h.date<r.date))r=h;return r};
  let smbcDerived=0,smbcDerivedDate=null;
  {
-  const g=groupOf("smbccard"),due=dueDateOf(26);
+  const g=groupOf("smbccard"),due=dueDateOf("smbccard");
   if(today>=due){
    const before=balBefore("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
    const after=balOnAfter("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
@@ -2017,24 +2091,29 @@ function monthlyDebitSummary(dateOverride){
     }
     const payment=Math.abs(before.amount)-Math.abs(after.amount)+usage;
     if(payment>0){smbcDerived=payment;smbcDerivedDate=after.date;
-     const topUp=Math.max(0,payment-g.paid);
+     g.derivedPaid=payment;g.derivedDate=after.date;
+     const topUp=editedDebitKeys.has(ym+"|smbccard")?0:Math.max(0,payment-g.paid);
      if(topUp>0){g.paid+=topUp;
       cardDebits.push({date:after.date,amount:topUp,bank:"三井住友銀行",key:"smbccard",estimated:true})}}
    }
   }
  }
  {
-  const g=groupOf("楽天カード"),due=dueDateOf(27);
+  const g=groupOf("楽天カード"),due=dueDateOf("楽天カード");
   if(today>=due){
-   const before=balBefore("三井住友銀行","普通預金",due);
-   const after=balOnAfter("三井住友銀行","普通預金",due);
+   const payAcc=g.settings&&g.settings.paymentAccountId?accById(g.settings.paymentAccountId):null;
+   const histNames=payAcc?[payAcc.name,...(payAcc.meNames||[])]:
+    [g.settings?g.settings.paymentAccountName:"三井住友銀行"];
+   const histName=histNames.find(n=>hist.some(h=>h.name===n&&h.category==="普通預金"))||histNames[0];
+   const before=balBefore(histName,"普通預金",due);
+   const after=balOnAfter(histName,"普通預金",due);
    if(before&&after&&after.date<=addDays(due,7)&&before.date>=addDays(due,-14)){
     let knownNet=0;
     for(const t of data.transactions){
      if(t.source==="csv"||t.date<=before.date||t.date>after.date)continue;
      if(cardDebitGroup(t)!==null)continue; // カード引き落とし自体は差し引かない
      const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
-     if(name!=="三井住友銀行")continue;
+     if(name!==histName&&!(payAcc&&t.accountId===payAcc.id))continue;
      knownNet+=t.type==="income"?-t.amount:t.amount;
     }
     let remainder=(before.amount-after.amount)-knownNet;
@@ -2042,9 +2121,10 @@ function monthlyDebitSummary(dateOverride){
      remainder-=smbcDerived;
     if(remainder>0){
      g.total=Math.max(g.total,remainder);
-     const topUp=Math.max(0,remainder-g.paid);
+     g.derivedPaid=remainder;g.derivedDate=after.date;
+     const topUp=editedDebitKeys.has(ym+"|楽天カード")?0:Math.max(0,remainder-g.paid);
      if(topUp>0){g.paid+=topUp;
-      cardDebits.push({date:after.date,amount:topUp,bank:"三井住友銀行",key:"楽天カード",estimated:true})}
+      cardDebits.push({date:after.date,amount:topUp,bank:histName,key:"楽天カード",estimated:true})}
     }
    }
   }
@@ -2057,10 +2137,11 @@ function monthlyDebitSummary(dateOverride){
   // 実際の請求額（実績・推定）が利用明細の合計を超える分は、明細に現れない
   // 分割・リボの定額分等。合計を実績額に合わせて、残りがズレないようにする。
   if(g.paid>g.total)g.total=g.paid;
-  g.dueDate=dueDateOf(dueDayOf(g.key));
+  if(!g.settings){g.account=cardAccountForGroup(g.key);g.settings=cardSettingsOf(g.account)}
+  g.dueDate=dueDateOf(g.key);
   g.presumed=0;
   const rest=Math.max(0,g.total-g.paid);
-  if(rest>0&&today>=g.dueDate){g.presumed=rest;g.paid+=rest}
+  if(rest>0&&today>=g.dueDate&&g.settings.autoPay){g.presumed=rest;g.paid+=rest}
   g.remaining=Math.max(0,g.total-g.paid);
   g.paid=Math.min(g.total,g.paid); // 超過分は表示上の「済み」に含めない（合計−済み＝残り）
   cardTotal+=g.total;cardPaid+=g.paid;cardRemaining+=g.remaining;
@@ -2099,6 +2180,138 @@ function monthlyDebitSummary(dateOverride){
   total:cardTotal+fixedTotal,paid:(cardTotal+fixedTotal)-(cardRemaining+fixedRemaining),
   remaining:cardRemaining+fixedRemaining};
 }
+/* ---------- カード引き落とし振替明細 ----------
+   クレカ引き落としは「支払口座 → クレカアカウント」の振替として記録する。
+   ME連携では振替明細が届かないため、残高変動推定（monthlyDebitSummaryの
+   derivedPaid）と既存の支払い明細（PayPayカード分等）から自動生成・更新する。
+   - 支出・収入合計には入らない（type:"transfer"）
+   - balanceNeutral: ME残高に既に反映済みの動きなので残高は二重に減らない
+   - 手で直した明細（edited）は上書きしない。手で消した分は復活させない
+   - アカウントは作らない（支払口座・クレカが無い／手作成なら作らない）
+   - 自動支払OFFのカードは作らない
+   毎月3日のWeb明細照合で金額がズレたら、同期ペイロードの
+   cardDebitCorrections [{key:"2026-12|smbccard",amount,date}] で直せる
+   （sync.pyが private/card-debit-corrections.json から引き継ぐ）。 */
+const CARD_DEBIT_START_YM="2026-12"; // これより前の月は自動生成しない
+function cardDebitKeyOf(ym,key){return ym+"|"+key}
+function applyCardDebitCorrections(sync){
+ const list=sync&&Array.isArray(sync.cardDebitCorrections)?sync.cardDebitCorrections:[];
+ if(!list.length)return 0;
+ if(!data.cardDebitCorrections||typeof data.cardDebitCorrections!=="object")
+  data.cardDebitCorrections={};
+ let n=0;
+ for(const c of list){
+  if(!c||!c.key||!(Number(c.amount)>0))continue;
+  data.cardDebitCorrections[c.key]={amount:Number(c.amount),
+   date:c.date||null,confirmed:true};
+  n++;
+ }
+ return n;
+}
+function ensureCardDebitTransfers(){
+ const today=todayStr(),curYM=ymOf(today);
+ const targetYMs=[shiftYM(curYM,-1),curYM].filter(ym=>ym>=CARD_DEBIT_START_YM);
+ const deletedKeys=new Set(data.deletedCardDebitKeys||[]);
+ const corrections=data.cardDebitCorrections||{};
+ let created=0,updated=0,converted=0;
+ for(const ym of targetYMs){
+  const summary=monthlyDebitSummary(today,ym);
+  for(const g of summary.cardGroups){
+   const key=g.key,cdKey=cardDebitKeyOf(ym,key);
+   if(deletedKeys.has(cdKey))continue; // 手で消した分は復活させない
+   const cardAcc=g.account||cardAccountForGroup(key);
+   const settings=g.settings||cardSettingsOf(cardAcc);
+   if(!settings.autoPay)continue;
+   const payAcc=settings.paymentAccountId?accById(settings.paymentAccountId):null;
+   if(!cardAcc||!payAcc)continue; // アカウントは作らない
+   // 手作成アカウントは原則触らない。ただしタイプをクレジットカードに
+   // 設定した分（自動支払の設定あり）と、支払口座に明示選択された分は使う
+   if(isManualAccount(cardAcc)&&cardAcc.accountType!=="credit")continue;
+   if(isManualAccount(payAcc)&&!cardAcc.paymentAccountId)continue;
+   if(cardAcc.id===payAcc.id)continue;
+   const existing=data.transactions.filter(t=>t.cardDebitKey===cdKey);
+   if(existing.some(t=>t.edited))continue; // 手修正を尊重し、上乗せもしない
+   const correction=corrections[cdKey];
+   // 既存の支払い明細（MEから来たPayPayカード分等）を振替に直す。
+   // 既に振替明細がある場合は二重に作らない。
+   const actuals=summary.cardDebits.filter(d=>d.key===key&&d.txId&&!d.estimated);
+   let desired=0,desiredDate=null,estimated=true;
+   if(correction){
+    desired=correction.amount;desiredDate=correction.date;estimated=false;
+   }else if(g.derivedPaid>0){
+    desired=g.derivedPaid;desiredDate=g.derivedDate;estimated=true;
+   }else if(actuals.length){
+    desired=actuals.reduce((sum,d)=>sum+d.amount,0);
+    desiredDate=actuals[actuals.length-1].date;estimated=false;
+   }
+   if(!(desired>0))continue;
+   // 既存明細の振替化（生成済み振替は除く）
+   const generated=existing.filter(t=>t.source==="cardDebit");
+   const others=existing.filter(t=>t.source!=="cardDebit");
+   for(const d of actuals){
+    const t=data.transactions.find(x=>x.id===d.txId);
+    if(!t||t.edited||t.source==="cardDebit")continue;
+    if(t.cardDebitKey&&t.cardDebitKey!==cdKey)continue;
+    const wasTransfer=t.type==="transfer"&&t.toAccountId===cardAcc.id;
+    t.type="transfer";t.excluded=true;t.categoryId=null;t.categoryName=null;
+    t.accountId=payAcc.id;t.accountName=payAcc.name;
+    t.toAccountId=cardAcc.id;t.toAccountName=cardAcc.name;
+    t.cardDebitKey=cdKey;t.balanceNeutral=true;
+    t.cardDebitEstimated=estimated&&!!correction?false:t.cardDebitEstimated||false;
+    if(!wasTransfer)converted++;
+    if(!others.includes(t))others.push(t);
+   }
+   const otherSum=others.reduce((sum,t)=>sum+t.amount,0);
+   const gen=generated[0]||null;
+   if(correction&&others.length&&!gen){
+    // Web照合額と既存明細合計がズレる場合は、差分だけ振替で補う／
+    // 既存が多ければ触らない（明細を消したり減らしたりしない）
+    const diff=desired-otherSum;
+    if(diff>0&&gen){
+     if(gen.amount!==diff||gen.cardDebitEstimated){
+      gen.amount=diff;gen.cardDebitEstimated=false;
+      if(desiredDate)gen.date=desiredDate;updated++}
+    }else if(diff>0){
+     data.transactions.push({id:"carddebit_"+cdKey.replace(/[^0-9a-z]/gi,"_"),
+      date:desiredDate||g.dueDate,type:"transfer",amount:diff,
+      categoryId:null,categoryName:null,accountId:payAcc.id,accountName:payAcc.name,
+      toAccountId:cardAcc.id,toAccountName:cardAcc.name,
+      memo:g.label+"引き落とし",source:"cardDebit",excluded:true,edited:false,
+      cardDebitKey:cdKey,cardDebitEstimated:false,balanceNeutral:true});
+     created++;
+    }
+    continue;
+   }
+   if(others.length)continue; // 既存明細で足りている（二重に作らない）
+   const amount=desired;
+   const date=desiredDate||g.dueDate;
+   if(gen){
+    if(gen.amount!==amount||gen.date!==date||
+       gen.accountId!==payAcc.id||gen.toAccountId!==cardAcc.id||
+       gen.cardDebitEstimated!==estimated){
+     gen.amount=amount;gen.date=date;gen.accountId=payAcc.id;
+     gen.accountName=payAcc.name;gen.toAccountId=cardAcc.id;
+     gen.toAccountName=cardAcc.name;gen.cardDebitEstimated=estimated;
+     gen.balanceNeutral=true;gen.type="transfer";gen.excluded=true;
+     updated++;
+    }
+   }else{
+    const id="carddebit_"+cdKey.replace(/[^0-9a-z]/gi,"_");
+    if(data.transactions.some(t=>t.id===id))continue;
+    data.transactions.push({id,date,type:"transfer",amount,
+     categoryId:null,categoryName:null,accountId:payAcc.id,accountName:payAcc.name,
+     toAccountId:cardAcc.id,toAccountName:cardAcc.name,
+     memo:g.label+"引き落とし",source:"cardDebit",excluded:true,edited:false,
+     cardDebitKey:cdKey,cardDebitEstimated:estimated,balanceNeutral:true});
+    created++;
+   }
+  }
+ }
+ if(created||updated||converted)
+  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
+ return{created,updated,converted};
+}
+
 window.openMonthlyDebitDetail=()=>{
  debitDetailOpen=true;
  const s=monthlyDebitSummary();
@@ -2143,7 +2356,7 @@ window.openMonthlyDebitDetail=()=>{
  '<div class="rows">'+fixedRows+"</div>"+
  '<p class="debit-note">先月1日〜先月末のクレカ利用分と、今月の固定支出のうち'+
  "三井住友銀行引き落とし分だけを合計しています。先月分が遅れて反映された明細も、同期で入った時点で加算されます。"+
- "実際に引き落とされた分は差し引かれて残額が減ります。銀行からのカード引き落とし明細はマネーフォワード連携で届かないため、残高の変動から推定して実績に含めています。引き落とし日を過ぎても確認できないカード分は、引き落とし済み見込みとして差し引いています（明細が来たら実績に置き換わります）。"+
+ "実際に引き落とされた分は、支払口座からクレカへの振替明細として記録され、残額が減ります。銀行からのカード引き落とし明細はマネーフォワード連携で届かないため、残高の変動から推定して振替明細を作っています（毎月のWeb明細照合で金額がズレたら直します）。引き落とし日を過ぎても確認できないカード分は、引き落とし済み見込みとして差し引いています。"+
  "来月1日になると、対象は来月分に自動で切り替わります。"+
  (excluded.length?"<br>"+excluded.join("<br>"):"")+"</p>"+
  '<button class="btn btn-sub" onclick="closeModal()">閉じる</button>'+
@@ -2187,16 +2400,24 @@ function viewAccounts(){
  '<div class="sec">アカウント一覧</div><div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
-let accForm=null; // {id,name,icon,initialBalance,excludeAsset}
+let accForm=null; // {id,name,icon,initialBalance,excludeAsset,accountType,
+                  //  paymentAccountId,closingDay,paymentDay,holidayShift,autoPay}
 window.openAccForm=id=>{
  const a=id?accById(id):null;
  if(id&&!a)return;
+ const isCredit=a?isCreditCardAccount(a):false;
+ const cs=cardSettingsOf(a);
  accForm={id:id||null,
   name:a?a.name:"",
   icon:a?(P[a.icon]?a.icon:accIconKeyByName(a.name)):"wallet",
   // ME残高がある口座は明細から逆算した初期残高を表示（残高はME残高が正で上書きしない）
   initialBalance:a?(a.meBalance!=null?Math.round(accInitial(a)):(a.initialBalance||0)):0,
-  excludeAsset:a?!!a.excludeAsset:false};
+  excludeAsset:a?!!a.excludeAsset:false,
+  accountType:isCredit?"credit":"normal",
+  paymentAccountId:cs.paymentAccountId,
+  paymentAccountName:cs.paymentAccountName,
+  closingDay:cs.closingDay,paymentDay:cs.paymentDay,
+  holidayShift:cs.holidayShift,autoPay:cs.autoPay};
  renderAccForm();
 };
 function readAccFormInputs(){
@@ -2205,6 +2426,51 @@ function readAccFormInputs(){
  if(n)accForm.name=n.value;
  if(i)accForm.initialBalance=Number(i.value)||0;
  if(x)accForm.excludeAsset=!!x.checked;
+ const ty=$("#accType");if(ty)accForm.accountType=ty.value;
+ const pa=$("#accPayAcc");if(pa)accForm.paymentAccountId=pa.value||null;
+ const cd=$("#accClosing");if(cd)accForm.closingDay=cd.value==="end"?"end":Number(cd.value);
+ const pd=$("#accPayDay");if(pd)accForm.paymentDay=pd.value==="end"?"end":Number(pd.value);
+ const hs=$("#accHoliday");if(hs)accForm.holidayShift=hs.value;
+ const ap=$("#accAutoPay");if(ap)accForm.autoPay=!!ap.checked;
+}
+window.setAccFormType=v=>{
+ readAccFormInputs();
+ if(!accForm)return;
+ accForm.accountType=v;
+ if(v==="credit"){
+  if(accForm.icon==="wallet")accForm.icon="card";
+  if(!accForm.paymentAccountId){
+   const bank=data.accounts.find(x=>x.id!==accForm.id&&
+    !isCreditCardAccount(x)&&x.name.includes("銀行"))||
+    data.accounts.find(x=>x.id!==accForm.id&&!isCreditCardAccount(x));
+   if(bank)accForm.paymentAccountId=bank.id;
+  }
+ }
+ renderAccForm();
+};
+function accCreditFormHTML(f){
+ const dayOpts=sel=>'<option value="end"'+(sel==="end"?" selected":"")+'>月末</option>'+
+  Array.from({length:31},(_,i)=>i+1).map(d=>
+   '<option value="'+d+'"'+(Number(sel)===d?" selected":"")+">"+d+"日</option>").join("");
+ const payCandidates=data.accounts.filter(x=>x.id!==f.id&&!isCreditCardAccount(x));
+ return '<div class="acc-form-row"><span class="lb">支払口座</span>'+
+ '<select id="accPayAcc">'+
+ (payCandidates.length?payCandidates.map(x=>
+   '<option value="'+x.id+'"'+(x.id===f.paymentAccountId?" selected":"")+">"+esc(x.name)+"</option>").join("")
+  :'<option value="">（支払口座がありません）</option>')+
+ "</select></div>"+
+ '<div class="acc-form-row"><span class="lb">締め日</span>'+
+ '<select id="accClosing">'+dayOpts(f.closingDay)+"</select></div>"+
+ '<div class="acc-form-row"><span class="lb">支払日</span>'+
+ '<select id="accPayDay">'+dayOpts(f.paymentDay)+"</select></div>"+
+ '<div class="acc-form-row"><span class="lb">支払日が土日祝</span>'+
+ '<select id="accHoliday">'+
+ [["none","変更しない"],["before","前倒し"],["after","後ろ倒し"]].map(([v,l])=>
+  '<option value="'+v+'"'+(f.holidayShift===v?" selected":"")+">"+l+"</option>").join("")+
+ "</select></div>"+
+ '<div class="acc-form-row"><span class="lb">自動支払</span>'+
+ '<label class="switch"><input type="checkbox" id="accAutoPay"'+(f.autoPay?" checked":"")+
+ '><span class="tr"></span></label></div>';
 }
 function renderAccForm(){
  const f=accForm;if(!f)return;
@@ -2221,6 +2487,12 @@ function renderAccForm(){
  '<input id="accInit" type="number" inputmode="numeric" value="'+(f.initialBalance||0)+'"></div>'+
  '<div class="acc-form-row"><span class="lb">資産非計上</span>'+
  '<label class="switch"><input type="checkbox" id="accEx"'+(f.excludeAsset?" checked":"")+'><span class="tr"></span></label></div>'+
+ '<div class="acc-form-row"><span class="lb">タイプ</span>'+
+ '<select id="accType" onchange="setAccFormType(this.value)">'+
+ '<option value="normal"'+(f.accountType!=="credit"?" selected":"")+'>通常</option>'+
+ '<option value="credit"'+(f.accountType==="credit"?" selected":"")+'>クレジットカード</option>'+
+ "</select></div>"+
+ (f.accountType==="credit"?accCreditFormHTML(f):"")+
  '<button class="acc-form-row" style="width:100%;text-align:left" onclick="openAccIconPicker()">'+
  '<span class="lb">アイコン</span><span class="acc-icon-cur">'+svgIcon(f.icon)+'</span>'+
  '<span class="chev">›</span></button>'+
@@ -2269,11 +2541,25 @@ window.saveAcc=()=>{
    if(ft.fromAccountName===old)ft.fromAccountName=name;
    if(ft.toAccountName===old)ft.toAccountName=name;
   }
+  for(const x of data.accounts)if(x.paymentAccountName===old)x.paymentAccountName=name;
  }
  a.name=name;
  a.icon=P[f.icon]?f.icon:accIconKeyByName(name);
  a.initialBalance=Number(f.initialBalance)||0;
  a.excludeAsset=!!f.excludeAsset;
+ a.accountType=f.accountType==="credit"?"credit":"normal";
+ if(a.accountType==="credit"){
+  a.liability=true;
+  const payAcc=f.paymentAccountId?accById(f.paymentAccountId):null;
+  a.paymentAccountId=payAcc?payAcc.id:null;
+  a.paymentAccountName=payAcc?payAcc.name:(f.paymentAccountName||null);
+  a.closingDay=f.closingDay!=null?f.closingDay:"end";
+  a.paymentDay=f.paymentDay!=null?f.paymentDay:26;
+  a.holidayShift=f.holidayShift||"after";
+  a.autoPay=f.autoPay!==false;
+ }else if(a.liability&&!isCreditCardName(name)){
+  a.liability=false;
+ }
  a.userManaged=true; // 手で作った／触った設定は同期で上書きしない
  forgetDeletedAccount(name); // 手動で作り直したら削除済みリストから外す
  accForm=null;accSwipe.openId=null;
@@ -2298,13 +2584,15 @@ function accDeltaParts(t,a){
  return{shuushi:0,transfer:d};
 }
 function accTotals(a,txs){
- let shuushi=0,transfer=0;
- for(const t of txs){const p=accDeltaParts(t,a);shuushi+=p.shuushi;transfer+=p.transfer}
- return{shuushi,transfer,total:shuushi+transfer};
+ let shuushi=0,transfer=0,neutral=0;
+ for(const t of txs){const p=accDeltaParts(t,a);shuushi+=p.shuushi;transfer+=p.transfer;
+  if(t.balanceNeutral)neutral+=p.shuushi+p.transfer}
+ // 合計は残高の動き（balanceNeutral分はME残高に反映済みなので除く）
+ return{shuushi,transfer,total:shuushi+transfer-neutral};
 }
 function accInitial(a){return accBalance(a)-accTotals(a,accTxList(a)).total}
 function accBalanceAt(a,upto){ // upto: "YYYY-MM" or "YYYY" の末時点
- return accInitial(a)+accTxList(a).filter(t=>t.date.slice(0,upto.length)<=upto)
+ return accInitial(a)+accTxList(a).filter(t=>t.date.slice(0,upto.length)<=upto&&!t.balanceNeutral)
   .reduce((s,t)=>s+txAccDelta(t,a),0);
 }
 const signCls=n=>n<0?"red":"blue";
@@ -2412,7 +2700,7 @@ function viewAccMonth(){
  const balAfter=new Map();let run=accInitial(a);
  const chronological=accTxList(a).map((t,i)=>[t,i])
   .sort((x,z)=>x[0].date<z[0].date?-1:x[0].date>z[0].date?1:x[1]-z[1]);
- for(const[t]of chronological){run+=txAccDelta(t,a);balAfter.set(t.id,run)}
+ for(const[t]of chronological){if(!t.balanceNeutral)run+=txAccDelta(t,a);balAfter.set(t.id,run)}
  const monthAll=accTxList(a).filter(t=>ymOf(t.date)===ym);
  const tot=accTotals(a,monthAll);
  const shown=monthAll.filter(t=>{
@@ -3033,6 +3321,10 @@ window.delTx=id=>{if(!confirm("この明細を削除しますか？"))return;
   if(!Array.isArray(data.deletedTxMeIds))data.deletedTxMeIds=[];
   if(!data.deletedTxMeIds.includes(target.meId))
    data.deletedTxMeIds.push(target.meId)}
+ if(target&&target.cardDebitKey){ // 手で消した引き落とし振替は自動生成で復活させない
+  if(!Array.isArray(data.deletedCardDebitKeys))data.deletedCardDebitKeys=[];
+  if(!data.deletedCardDebitKeys.includes(target.cardDebitKey))
+   data.deletedCardDebitKeys.push(target.cardDebitKey)}
  data.transactions=data.transactions.filter(t=>t.id!==id);formState=null;save();closeModal();render()};
 
 /* ---------- fixed form ---------- */
