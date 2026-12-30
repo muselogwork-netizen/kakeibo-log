@@ -93,15 +93,15 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .day-head.many{flex-wrap:wrap;row-gap:2px}
 .day-head.many .dsum{order:6;flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip;font-size:10.5px;line-height:1.4}
 /* accounts */
-.big{text-align:center;font-size:34px;font-weight:700;margin-bottom:18px;line-height:1.25}
-.big-sub{text-align:center;color:var(--mut);margin-top:16px;font-size:13px}
-.sum2{display:grid;grid-template-columns:1fr 1fr;text-align:center;border-top:1px solid var(--line);padding:14px 0}
-.sum2 .v{font-size:18px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
-.sum2 .l{color:var(--mut);font-size:12.5px;margin-bottom:3px;white-space:nowrap}
-/* 今月の引き落とし額は総資産・負債の下の独立した欄（ラベル・数字とも緑） */
-.debit-bar{text-align:center;border-bottom:1px solid var(--line);padding:2px 0 14px;cursor:pointer}
-.debit-bar .l{color:var(--green);font-size:12.5px;margin-bottom:3px;white-space:nowrap}
-.debit-bar .v{color:var(--green);font-size:20px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.big{text-align:center;font-size:30px;font-weight:700;margin-bottom:14px;line-height:1.25;font-variant-numeric:tabular-nums}
+.big-sub{text-align:center;color:var(--mut);margin-top:16px;font-size:12.5px}
+.sum3{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0}
+.sum3>div+div{border-left:1px solid var(--line)}
+.sum3 .v{font-size:16px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum3 .l{color:var(--mut);font-size:11.5px;margin-bottom:2px;white-space:nowrap}
+/* 今月の引き落とし額は3列目（ラベルは総資産と同じグレー、数字は緑） */
+.sum3 .debit-col{cursor:pointer}
+.sum3 .debit-col .v{color:var(--green)}
 .debit-total{text-align:center;font-size:30px;font-weight:700;margin:4px 0 2px;font-variant-numeric:tabular-nums}
 .debit-sub{text-align:center;color:var(--mut);font-size:13px;margin-bottom:8px;font-variant-numeric:tabular-nums}
 .debit-note{color:var(--mut);font-size:12.5px;line-height:1.65;margin:12px 2px 0}
@@ -1766,10 +1766,10 @@ function viewAccounts(){
  '<div class="ttl">アカウント</div>'+
  syncBtnHTML()+'<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
- '<div class="sum2"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
- '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
- '<div class="debit-bar" onclick="openMonthlyDebitDetail()" role="button" aria-label="今月の引き落とし額の内訳を見る">'+
- '<div class="l">今月の引き落とし額 ›</div><div class="v">'+fmtAcc(monthlyDebitSummary().remaining)+'</div></div>'+
+ '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
+ '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div>'+
+ '<div class="debit-col" onclick="openMonthlyDebitDetail()" role="button" aria-label="今月の引き落とし額の内訳を見る">'+
+ '<div class="l">今月の引き落とし額</div><div class="v">'+fmtAcc(monthlyDebitSummary().remaining)+'</div></div></div>'+
  '<div class="sec">アカウント一覧</div><div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
