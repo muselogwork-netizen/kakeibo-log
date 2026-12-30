@@ -1125,6 +1125,16 @@ function mergeSync(sync){
   balSum.set(a.id,cur);
  }
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
+ /* 残高履歴（銀行・カード）: MEコネクタは振替明細を返さないため、銀行からの
+    カード引き落とし明細が届かない。引き落とし実績の推定だけに使い、
+    アカウント作成・残高表示には使わない（初期化済み楽天カードも復活させない） */
+ if(Array.isArray(sync.balanceHistory)&&sync.balanceHistory.length){
+  const hist=new Map((data.balanceHistory||[]).map(h=>[h.date+"|"+h.name+"|"+h.category,h]));
+  for(const h of sync.balanceHistory)hist.set(h.date+"|"+h.name+"|"+h.category,h);
+  const cutoff=new Date(Date.now()-70*864e5).toISOString().slice(0,10);
+  data.balanceHistory=[...hist.values()].filter(h=>h.date>=cutoff)
+   .sort((a,b)=>a.date<b.date?-1:1);
+ }
  data.lastSync=sync.generatedAt||new Date().toISOString();
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
@@ -1611,8 +1621,8 @@ function cardDebitGroup(t){
  if(t.toAccountName&&isCreditCardName(t.toAccountName))return cardGroupKey(t.toAccountName);
  if(!srcName.includes("銀行"))return null; // 銀行口座からの引き落としだけを数える
  if(/ペイペイカ|PAYPAYカ|PAYPAYカード/.test(upper))return"PayPayカード";
- if(memo.includes("楽天カード"))return"楽天カード";
- if(/三井住友|SMBC|OLIVE|オリーブ|AMAZONマスター|アマゾンマスター/.test(upper))return"smbccard";
+ if(/楽天カード|ラクテンカード/.test(memo))return"楽天カード";
+ if(/三井住友|ミツイスミトモ|SMBC|OLIVE|オリーブ|AMAZONマスター|アマゾンマスター/.test(upper))return"smbccard";
  if(t.meSubcategory==="カード引き落とし"||memo.includes("カード引き落とし"))return"";
  return null;
 }
@@ -1658,9 +1668,6 @@ function monthlyDebitSummary(dateOverride){
   }
   if(left>0)groupOf("smbccard").paid+=left; // 超過分も引き落とし済みとして見せる
  }
- /* 引き落とし日を過ぎても明細がMEに来ていない分は「引き落とし済み見込み」として
-    差し引く（明細が後から来たら実績に置き換わり、二重差し引きにはならない）。
-    三井住友カードの引き落とし明細はMEに届いていないことがあるため。 */
  const dueDateOf=day=>{
   let[y,m]=ym.split("-").map(Number);
   let d=new Date(y,m-1,day);
@@ -1668,9 +1675,70 @@ function monthlyDebitSummary(dateOverride){
   while(d.getDay()===0||d.getDay()===6||isJpHoliday(fmtD(d)))d.setDate(d.getDate()+1);
   return fmtD(d);
  };
+ const dueDayOf=key=>(key==="PayPayカード"||key==="楽天カード")?27:26;
+ /* MEコネクタは振替明細を返さないため、銀行からのカード引き落とし明細
+    （ラクテンカードサービス／ミツイスミトモカード等）は届かない。
+    残高履歴の変動から実績を推定して反映する:
+    - 三井住友カード: カード利用残高の引き落とし日前後の減少分（期間中の利用分を加算）
+    - 楽天カード: 銀行残高の減少分のうち、明細で説明できる分と三井住友カード分を
+      引いた残り（利用明細は初期化済みのため、実績額をそのまま合計として扱う）
+    明細の実績が既にあるカードでは推定しない（二重差し引き防止）。 */
+ const hist=data.balanceHistory||[];
+ const addDays=(ds,n)=>{const d=new Date(ds+"T00:00:00");d.setDate(d.getDate()+n);
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+ const balBefore=(name,cat,date)=>{let r=null;
+  for(const h of hist)if(h.name===name&&h.category===cat&&h.date<date&&(!r||h.date>r.date))r=h;return r};
+ const balOnAfter=(name,cat,date)=>{let r=null;
+  for(const h of hist)if(h.name===name&&h.category===cat&&h.date>=date&&(!r||h.date<r.date))r=h;return r};
+ let smbcDerived=0,smbcDerivedDate=null;
+ {
+  const g=groupOf("smbccard"),due=dueDateOf(26);
+  if(g.paid===0&&today>=due){
+   const before=balBefore("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
+   const after=balOnAfter("三井住友カード (SMBC ID)","クレジットカード利用残高",due);
+   if(before&&after&&after.date<=addDays(due,4)&&before.date>=addDays(due,-7)){
+    let usage=0;
+    for(const t of data.transactions){
+     if(t.source!=="me"||!isCounted(t)||t.date<=before.date||t.date>after.date)continue;
+     const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+     if(cardGroupKey(name)==="smbccard"||cardGroupKey(t.subAccountName||"")==="smbccard")
+      usage+=t.type==="income"?-t.amount:t.amount;
+    }
+    const payment=Math.abs(before.amount)-Math.abs(after.amount)+usage;
+    if(payment>0){g.paid+=payment;smbcDerived=payment;smbcDerivedDate=after.date;
+     cardDebits.push({date:after.date,amount:payment,bank:"三井住友銀行",key:"smbccard",estimated:true})}
+   }
+  }
+ }
+ {
+  const g=groupOf("楽天カード"),due=dueDateOf(27);
+  if(g.paid===0&&today>=due){
+   const before=balBefore("三井住友銀行","普通預金",due);
+   const after=balOnAfter("三井住友銀行","普通預金",due);
+   if(before&&after&&after.date<=addDays(due,4)&&before.date>=addDays(due,-7)){
+    let knownNet=0;
+    for(const t of data.transactions){
+     if(t.source==="csv"||t.date<=before.date||t.date>after.date)continue;
+     const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+     if(name!=="三井住友銀行")continue;
+     knownNet+=t.type==="income"?-t.amount:t.amount;
+    }
+    let remainder=(before.amount-after.amount)-knownNet;
+    if(smbcDerivedDate&&smbcDerivedDate>before.date&&smbcDerivedDate<=after.date)
+     remainder-=smbcDerived;
+    if(remainder>0){
+     g.total=Math.max(g.total,remainder);g.paid+=remainder;
+     cardDebits.push({date:after.date,amount:remainder,bank:"三井住友銀行",key:"楽天カード",estimated:true});
+    }
+   }
+  }
+ }
+ cardDebits.sort((a,b)=>a.date<b.date?-1:1);
+ /* 引き落とし日を過ぎても明細・残高変動で確認できない分は「引き落とし済み見込み」
+    として差し引く（明細が後から来たら実績に置き換わり、二重差し引きにはならない）。 */
  let cardTotal=0,cardPaid=0,cardRemaining=0;
  for(const g of groups.values()){
-  g.dueDate=dueDateOf(g.key==="PayPayカード"?27:26);
+  g.dueDate=dueDateOf(dueDayOf(g.key));
   g.presumed=0;
   const rest=Math.max(0,g.total-g.paid);
   if(rest>0&&today>=g.dueDate){g.presumed=rest;g.paid+=rest}
@@ -1727,7 +1795,8 @@ window.openMonthlyDebitDetail=()=>{
   '<div class="amt '+(g.remaining>0?"red":"mut")+'">'+fmt(g.remaining)+"</div></div>").join("");
  const debitRows=s.cardDebits.length?s.cardDebits.map(d=>
   '<div class="row debit-row"><div class="main"><div class="name">'+esc(d.bank)+"から引き落とし</div>"+
-  '<div class="sub">'+esc(d.date.slice(5).replace("-","/"))+"・"+esc(cardGroupLabel(d.key||"smbccard"))+"</div></div>"+
+  '<div class="sub">'+esc(d.date.slice(5).replace("-","/"))+"・"+esc(cardGroupLabel(d.key||"smbccard"))+
+  (d.estimated?"（残高変動から推定）":"")+"</div></div>"+
   '<div class="amt mut">−'+fmt(d.amount)+"</div></div>").join("")
   :'<div class="empty">今月の引き落としはまだありません</div>';
  const fixedRows=s.fixedRows.length?s.fixedRows.map(r=>
@@ -1755,7 +1824,7 @@ window.openMonthlyDebitDetail=()=>{
  '<div class="rows">'+fixedRows+"</div>"+
  '<p class="debit-note">先月1日〜先月末のクレカ利用分と、今月の固定支出のうち'+
  "三井住友銀行引き落とし分だけを合計しています。先月分が遅れて反映された明細も、同期で入った時点で加算されます。"+
- "実際に引き落とされた分は差し引かれて残額が減ります。引き落とし日を過ぎても明細が反映されていないカード分は、引き落とし済み見込みとして差し引いています（明細が来たら実績に置き換わります）。"+
+ "実際に引き落とされた分は差し引かれて残額が減ります。銀行からのカード引き落とし明細はマネーフォワード連携で届かないため、残高の変動から推定して実績に含めています。引き落とし日を過ぎても確認できないカード分は、引き落とし済み見込みとして差し引いています（明細が来たら実績に置き換わります）。"+
  "来月1日になると、対象は来月分に自動で切り替わります。"+
  (excluded.length?"<br>"+excluded.join("<br>"):"")+"</p>"+
  '<button class="btn btn-sub" onclick="closeModal()">閉じる</button>'+
