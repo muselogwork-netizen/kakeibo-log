@@ -1238,6 +1238,64 @@ function applyCsvRemove(rem){
  data.csvRemoveResult=result;
  return result;
 }
+/* ポイント・マイル残高は、カード利用残高に合算せず独立したポイント
+   アカウントに入れる。アカウント名・見た目はポイントが消える前と同じ
+   （楽天ポイント／Vポイント、星アイコン、資産非計上）にする。
+   dポイントはME残高一覧に無い（連携失敗中）ため、CSV取り消し前の
+   バックアップに残っている残高で同じ状態に復活させる。 */
+const POINT_ACC_NAMES={"楽天市場(my Rakuten)":"楽天ポイント",
+ "三井住友カード (SMBC ID)":"Vポイント"};
+function pointAccName(meName){
+ return POINT_ACC_NAMES[meName]||
+  (String(meName||"").replace(/[（(].*$/,"").trim()+"ポイント");
+}
+function ensurePointAccount(name){
+ let a=data.accounts.find(x=>x.name===name);
+ if(a){
+  if(!a.pointAccount){a.pointAccount=true;a.excludeAsset=true;
+   if(!P[a.icon])a.icon="star"}
+  return a;
+ }
+ // CSV取り消しで削除済みとして記録された分は一度だけ復活させる。
+ // 復活後に手で削除した場合は、その削除を尊重して再び作らない
+ if(!Array.isArray(data.pointRevived))data.pointRevived=[];
+ if(isDeletedAccount(name)&&data.pointRevived.includes(name))return null;
+ forgetDeletedAccount(name);
+ if(!data.pointRevived.includes(name))data.pointRevived.push(name);
+ a={id:uid(),name,icon:"star",excludeAsset:true,meNames:[],
+  initialBalance:0,meBalance:null,pointAccount:true};
+ data.accounts.push(a);return a;
+}
+function backupAccBalance(name){
+ for(const bk of[data.csvRemoveBackup,data.dedupeBackup,
+   data.deleteBackup,data.resetBackup]){
+  const snap=bk&&bk.data;if(!snap)continue;
+  const a=(snap.accounts||[]).find(x=>x.name===name);if(!a)continue;
+  const delta=t=>{let d=0;
+   if(t.accountId===a.id)d+=t.type==="income"?t.amount:-t.amount;
+   if(t.toAccountId===a.id)d+=t.amount;return d};
+  if(a.meBalance!=null)
+   return a.meBalance+(snap.transactions||[])
+    .filter(t=>t.source!=="me").reduce((s,t)=>s+delta(t),0)
+    +(a.balanceOffset||0);
+  return (a.initialBalance||0)+(snap.transactions||[])
+   .reduce((s,t)=>s+delta(t),0)+(a.balanceOffset||0);
+ }
+ return null;
+}
+function restoreDPointAccount(){
+ const existing=data.accounts.find(x=>x.name==="dポイント");
+ if(existing){
+  if(!existing.pointAccount){existing.pointAccount=true;
+   existing.excludeAsset=true;if(!P[existing.icon])existing.icon="star"}
+  return existing;
+ }
+ const prev=backupAccBalance("dポイント");
+ if(prev==null)return null; // 前に無かったアカウントは新しく作らない
+ const a=ensurePointAccount("dポイント");
+ if(a)a.initialBalance=prev;
+ return a;
+}
 function mergeSync(sync){
  purgeUnsupportedAccount();
  let added=0,updated=0;
@@ -1275,9 +1333,10 @@ function mergeSync(sync){
  }
  // 同名口座の複数残高(証券等)はpayload内で合算してから上書き（再マージで累積しない）
  const balSum=new Map();
+ const pointBalances=[]; // ポイント分はCSV取り消しの後に独立アカウントへ入れる
  for(const b of sync.balances||[]){
+  if(b.category==="ポイント・マイル"){pointBalances.push(b);continue}
   if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
-  if(b.category==="ポイント・マイル")continue; // ポイントをカード残高に合算しない
   const a=accByName(b.name)||ensureAccount(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
@@ -1312,7 +1371,26 @@ function mergeSync(sync){
  const reset=applyAccountReset(sync.accountReset); // CSV取り込み後に初期化を一度だけ
  const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
  const dedupe=applyCsvDedupe(sync.csvDedupe); // CSV二重計上の解消を一度だけ
- const remove=applyCsvRemove(sync.csvRemove); // CSV取り込みの取り消しを最後に一度だけ
+ const remove=applyCsvRemove(sync.csvRemove); // CSV取り込みの取り消しを一度だけ
+ // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
+ // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
+ const pointSum=new Map();
+ // 並びも前と同じ（楽天ポイント→dポイント→Vポイント）にする
+ const pointOrder={"楽天ポイント":0,"Vポイント":2};
+ const sortedPoints=[...pointBalances].sort((x,y)=>
+  (pointOrder[pointAccName(x.name)]??3)-(pointOrder[pointAccName(y.name)]??3));
+ let dRestored=false;
+ for(const b of sortedPoints){
+  if(!dRestored&&pointOrder[pointAccName(b.name)]>0){
+   restoreDPointAccount();dRestored=true} // MEに無いdポイントも前の状態で残す
+  const a=ensurePointAccount(pointAccName(b.name));if(!a)continue;
+  const cur=pointSum.get(a.id)||{sum:0,date:b.date};
+  cur.sum+=b.amount;if(b.date>cur.date)cur.date=b.date;
+  pointSum.set(a.id,cur);
+ }
+ if(!dRestored)restoreDPointAccount();
+ for(const[id,v]of pointSum){const a=accById(id);
+  a.meBalance=v.sum;a.meBalanceDate=v.date}
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
