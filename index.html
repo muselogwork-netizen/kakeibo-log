@@ -1296,12 +1296,43 @@ function restoreDPointAccount(){
  if(a)a.initialBalance=prev;
  return a;
 }
-function mergeSync(sync){
- purgeUnsupportedAccount();
+/* アカウントの同期復活（同期ペイロードの accountRestore、一度だけ適用）。
+   初期化で同期除外した楽天カードをME反映に戻す（2026-12-31 直輝の指示）。
+   一度だけ操作（初期化・CSV取り消し等）の後に実行し、除外記録を消してから
+   対象アカウント分だけ明細・残高を再マージする。他アカウントは増減させない。 */
+function applyAccountRestore(restore,sync){
+ if(!restore||!restore.id||!Array.isArray(restore.accounts))return null;
+ if(!Array.isArray(data.accountRestores))data.accountRestores=[];
+ if(data.accountRestores.includes(restore.id))return null; // 適用済み
+ const names=new Set(restore.accounts);
+ data.syncExcludedAccounts=(data.syncExcludedAccounts||[]).filter(d=>
+  !(typeof d==="string"?names.has(d):d&&(names.has(d.name)||
+   (d.meNames||[]).some(n=>names.has(n)))));
+ data.csvExcludedAccounts=(data.csvExcludedAccounts||[]).filter(n=>!names.has(n));
+ for(const name of names)forgetDeletedAccount(name);
+ // 初期化時に控えた削除済み明細IDのうち、今回のペイロードにある対象分は戻す
+ const restoreMeIds=new Set((sync.transactions||[])
+  .filter(t=>names.has(t.accountName)||names.has(t.subAccountName))
+  .map(t=>t.meId));
+ data.deletedTxMeIds=(data.deletedTxMeIds||[]).filter(id=>!restoreMeIds.has(id));
+ for(const name of names){
+  let a=accByName(name);
+  if(!a){a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,
+   liability:name.includes("カード"),meNames:[name],initialBalance:0,meBalance:null};
+   data.accounts.push(a)}
+  if(!(a.meNames||[]).includes(name))a.meNames=[...(a.meNames||[]),name];
+  a.balanceOffset=0; // 初期化・CSV取り消しの残高調整を残さずME残高を正とする
+ }
+ data.accountRestores.push(restore.id);
+ const r=mergeSyncTxBalances(sync,names); // 対象分だけ再マージ
+ return{id:restore.id,accounts:[...names],added:r.added,updated:r.updated};
+}
+function mergeSyncTxBalances(sync,onlyNames){
  let added=0,updated=0;
  const byMe=new Map(data.transactions.filter(t=>t.meId).map(t=>[t.meId,t]));
  const deletedMeIds=new Set(data.deletedTxMeIds||[]);
  for(const s of sync.transactions||[]){
+  if(onlyNames&&!onlyNames.has(s.accountName)&&!onlyNames.has(s.subAccountName))continue;
   // 初期化済みアカウントの明細と、削除済み明細は同期で復活させない
   if(isSyncExcludedName(s.accountName)||isSyncExcludedName(s.subAccountName)||
      deletedMeIds.has(s.meId))continue;
@@ -1335,6 +1366,7 @@ function mergeSync(sync){
  const balSum=new Map();
  const pointBalances=[]; // ポイント分はCSV取り消しの後に独立アカウントへ入れる
  for(const b of sync.balances||[]){
+  if(onlyNames&&!onlyNames.has(b.name))continue;
   if(b.category==="ポイント・マイル"){pointBalances.push(b);continue}
   if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
   const a=accByName(b.name)||ensureAccount(b.name); if(!a)continue;
@@ -1355,6 +1387,13 @@ function mergeSync(sync){
    }
   }
  }
+ return{added,updated,pointBalances};
+}
+function mergeSync(sync){
+ purgeUnsupportedAccount();
+ const first=mergeSyncTxBalances(sync,null);
+ let added=first.added,updated=first.updated;
+ const pointBalances=first.pointBalances;
  /* 残高履歴（銀行・カード）: MEコネクタは振替明細を返さないため、銀行からの
     カード引き落とし明細が届かない。引き落とし実績の推定だけに使い、
     アカウント作成・残高表示には使わない（初期化済み楽天カードも復活させない） */
@@ -1372,6 +1411,8 @@ function mergeSync(sync){
  const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
  const dedupe=applyCsvDedupe(sync.csvDedupe); // CSV二重計上の解消を一度だけ
  const remove=applyCsvRemove(sync.csvRemove); // CSV取り込みの取り消しを一度だけ
+ const restore=applyAccountRestore(sync.accountRestore,sync); // 同期除外の解除を一度だけ（最後に）
+ if(restore){added+=restore.added;updated+=restore.updated}
  // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
  // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
  const pointSum=new Map();
@@ -1391,7 +1432,7 @@ function mergeSync(sync){
  if(!dRestored)restoreDPointAccount();
  for(const[id,v]of pointSum){const a=accById(id);
   a.meBalance=v.sum;a.meBalanceDate=v.date}
- return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove};
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1423,7 +1464,8 @@ window.tapSync=async()=>{
   lastAutoSyncAt=Date.now();
   if(!sync){hideSyncInd();toast("同期データがまだありません");return}
   const r=mergeSync(sync);data.seeded=true;save();
-  if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
+  if(r.restore)toast("楽天カードをMEから反映しました",4000);
+  else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
   else if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
@@ -1449,12 +1491,13 @@ async function autoSync(force){
   if(!sync){hideSyncInd();return null}
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
-  if(r.added||r.updated||r.csvImported||r.reset||r.del||r.dedupe||r.remove||first)save();
+  if(r.added||r.updated||r.csvImported||r.reset||r.del||r.dedupe||r.remove||r.restore||first)save();
   // 入力中（モーダル表示中）は画面を作り直さない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
   if(debitDetailOpen){render();openMonthlyDebitDetail()}
   else if(!$("#modal").innerHTML)render();
-  if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
+  if(r.restore)toast("楽天カードをMEから反映しました",4000);
+  else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
   else if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
