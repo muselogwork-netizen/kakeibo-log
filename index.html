@@ -115,6 +115,9 @@ border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rg
 .nav button.on{background:var(--card2);color:var(--accent)}
 .nav .ic{display:block;line-height:0}
 .nav .ic svg{width:23px;height:23px;display:block}
+.today-fab{position:fixed;right:16px;bottom:calc(80px + env(safe-area-inset-bottom)*.25);width:56px;height:56px;border-radius:50%;
+background:var(--ink);color:#000;font-size:14px;font-weight:700;z-index:31;box-shadow:0 4px 20px rgba(0,0,0,.65);
+display:flex;align-items:center;justify-content:center}
 /* form/modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:50;display:flex;align-items:flex-end}
 .sheet{background:#1c1c1e;width:100%;max-width:480px;margin:0 auto;border-radius:20px 20px 0 0;
@@ -957,6 +960,24 @@ window.moveMonth=(which,d)=>{
  if(which==="home"){curYM=shift(curYM);selDate=curYM+"-01"}else anaYM=shift(anaYM);
  render();
 };
+/* 別の月・期間を見ている時だけ右下に出る「今日」ボタン */
+function todayFabHTML(show,which){
+ return show?'<button class="today-fab" onclick="goToday(\''+which+'\')" aria-label="今日・今月に戻る">今日</button>':"";
+}
+window.goToday=which=>{
+ const t=todayStr();
+ if(which==="ana"){anaMode="month";anaYM=ymOf(t);render();window.scrollTo(0,0);return}
+ curYM=ymOf(t);selDate=t;
+ if(homeMode==="list")openDays.add(t);
+ render();
+ if(homeMode==="list"){
+  requestAnimationFrame(()=>{
+   const el=document.querySelector('.day-card[data-date="'+t+'"]');
+   if(el)el.scrollIntoView({block:"center",behavior:"smooth"});
+   else window.scrollTo(0,0);
+  });
+ }else window.scrollTo(0,0);
+};
 
 /* ---------- home ---------- */
 function dayDots(date,plans){
@@ -987,6 +1008,7 @@ function viewHome(){
   }
   cal+="</div>";
  }
+ const fab=todayFabHTML(curYM!==ymOf(todayStr()),"home");
  const dayTx=data.transactions.filter(t=>t.date===selDate);
  const dayPlans=plans.filter(p=>p.date===selDate);
  const s=sums(dayTx);
@@ -1022,7 +1044,7 @@ function viewHome(){
    if(openFixedInc.length)parts.push('固定収入 <span class="green">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
    if(openFt.length)parts.push('固定振替 <span class="white">'+fmt(openFt.reduce((a,p)=>a+p.amount,0))+"</span>");
    const open=openDays.has(date);
-   h+='<div class="day-card'+(open?" open":"")+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
+   h+='<div class="day-card'+(open?" open":"")+'" data-date="'+date+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
     '<span class="dnum">'+d+'</span><span class="dwd">'+
     ["日","月","火","水","木","金","土"][wdi]+"</span>"+
     '<span class="dsum">'+parts.join("　")+"</span>"+
@@ -1030,7 +1052,7 @@ function viewHome(){
     (open?txs.map(txRow).join("")+dayOpenPlans.map(planRow).join(""):"")+"</div>";
   }
   if(!any)h+='<div class="rows"><div class="empty">明細がありません</div></div>';
-  return h;
+  return h+fab;
  }
  const exp=dayTx.filter(t=>t.type==="expense"),inc=dayTx.filter(t=>t.type==="income"),tra=dayTx.filter(t=>t.type==="transfer"||t.excluded);
  if(s.exp||exp.length)h+='<div class="sec">支出：<span class="red">'+fmt(s.exp)+'</span></div><div class="rows">'+exp.map(txRow).join("")+"</div>";
@@ -1044,7 +1066,7 @@ function viewHome(){
  const matched=dayPlans.filter(p=>p.matchedTx&&p.bigDiff);
  if(matched.length)h+='<div class="sec">固定収支（金額が予定と違います）</div><div class="rows">'+matched.map(planRow).join("")+"</div>";
  if(!dayTx.length&&!openPlans.length)h+='<div class="empty">この日の明細はありません</div>';
- return h;
+ return h+fab;
 }
 const amtClsFor=(type,excluded)=>type==="income"?"blue":(type==="transfer"||excluded)?"white":"red";
 function txRow(t){
@@ -1539,7 +1561,8 @@ function viewAnalysis(){
  '<button onclick="moveMonth(\'ana\',1)">›</button></div>'+
  '<div class="seg" style="margin-bottom:6px">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
   '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
- if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>';
+ const fab=todayFabHTML(!(anaMode==="month"&&anaYM===ymOf(todayStr())),"ana");
+ if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>'+fab;
  anaCats=sorted.map(([k])=>k);
  h+='<div class="pie-wrap"><div style="width:190px;height:190px;border-radius:50%;flex:none;background:conic-gradient('+stops+')"></div>'+
  '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>'<div class="tap" onclick="openAnaDetail('+i+')"><i style=\'background:'+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div>"+
@@ -1548,7 +1571,7 @@ function viewAnalysis(){
  sorted.map(([k,v],i)=>{const c=catByName(k,anaKind);
   return '<tr class="tap" onclick="openAnaDetail('+i+')"><td style=\'border-left:4px solid '+PIE_COLORS[i%PIE_COLORS.length]+"'>"+(i+1)+"</td><td>"+catIcon(c)+esc(k)+
   '</td><td class="r '+amtClsFor(anaKind)+'">'+fmt(v)+'</td><td class="r">'+(v/total*100).toFixed(2)+"%</td></tr>"}).join("")+"</table>";
- return h;
+ return h+fab;
 }
 window.openAnaDetail=i=>{
  const cat=anaCats[i];if(cat==null)return;
