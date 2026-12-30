@@ -899,11 +899,18 @@ function applyCsvImport(imp){
   bump(t.date+"|"+t.amount+"|"+csvAccGroup(name));
  }
  const seenUuid=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+ // ME明細とCSV明細は切り方（まとめ方・日付）が違うため、日付+金額の照合だけでは
+ // 同じ利用分が二重に入る。ME明細がある月の三井住友系はMEを正とし、CSV分は入れない。
+ const meSmbcMonths=new Set(data.transactions.filter(t=>t.source==="me"&&
+  csvAccGroup((accById(t.accountId)||{}).name||t.accountName||t.subAccountName||"")==="smbccard")
+  .map(t=>t.date.slice(0,7)));
  let imported=0,duplicates=0,unassigned=0,skippedExcluded=0;
  for(const s of imp.transactions){
   // 初期化済みアカウント（PayPay残高・楽天カード）は再取り込みしない
   if((data.csvExcludedAccounts||[]).includes(s.accountName)){skippedExcluded++;continue}
   if(s.csvUuid&&seenUuid.has(s.csvUuid)){duplicates++;continue}
+  if(csvAccGroup(s.accountName)==="smbccard"&&meSmbcMonths.has(s.date.slice(0,7))){
+   duplicates++;continue} // ME明細がある月はCSV分を二重に入れない
   const key=s.date+"|"+s.amount+"|"+csvAccGroup(s.accountName);
   if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
   const acc=resolveAcc(s.accountName);
@@ -1079,6 +1086,42 @@ function applyAccountDelete(del){
  data.accountDeleteResult=result;
  return result;
 }
+/* CSV二重計上の解消（同期ペイロードの csvDedupe、一度だけ適用）。
+   ME明細がある月の三井住友系CSV明細は、ME明細と同じ利用分のまとめ直しで
+   二重計上になっているため取り除く。実行前の全体は data.dedupeBackup に控え、
+   残高は調整額／初期残高で実行前と同額に戻す。 */
+function applyCsvDedupe(dd){
+ if(!dd||!dd.id)return null;
+ if(!Array.isArray(data.csvDedupes))data.csvDedupes=[];
+ if(data.csvDedupes.includes(dd.id))return null;
+ const{importBackup:_ib,resetBackup:_rb,deleteBackup:_db,dedupeBackup:_dd,...snapshot}=data;
+ data.dedupeBackup={dedupeId:dd.id,at:new Date().toISOString(),
+  data:JSON.parse(JSON.stringify(snapshot))};
+ const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ const meSmbcMonths=new Set(data.transactions.filter(t=>t.source==="me"&&
+  csvAccGroup((accById(t.accountId)||{}).name||t.accountName||t.subAccountName||"")==="smbccard")
+  .map(t=>t.date.slice(0,7)));
+ let removed=0;
+ data.transactions=data.transactions.filter(t=>{
+  if(t.source!=="csv"||t.edited)return true;
+  const name=(accById(t.accountId)||{}).name||t.accountName||t.subAccountName||"";
+  if(csvAccGroup(name)==="smbccard"&&meSmbcMonths.has(t.date.slice(0,7))){removed++;return false}
+  return true;
+ });
+ for(const a of data.accounts){
+  if(!before.has(a.id))continue;
+  const delta=accBalance(a)-before.get(a.id);
+  if(delta!==0){
+   if(a.meBalance!=null)a.balanceOffset=(a.balanceOffset||0)-delta;
+   else a.initialBalance=(a.initialBalance||0)-delta;
+  }
+ }
+ const balanceMatched=data.accounts.every(a=>!before.has(a.id)||accBalance(a)===before.get(a.id));
+ data.csvDedupes.push(dd.id);
+ const result={id:dd.id,at:new Date().toISOString(),removed,balanceMatched};
+ data.csvDedupeResult=result;
+ return result;
+}
 function mergeSync(sync){
  purgeUnsupportedAccount();
  let added=0,updated=0;
@@ -1140,7 +1183,8 @@ function mergeSync(sync){
  const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
  const reset=applyAccountReset(sync.accountReset); // CSV取り込み後に初期化を一度だけ
  const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
- return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del};
+ const dedupe=applyCsvDedupe(sync.csvDedupe); // CSV二重計上の解消を一度だけ
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1636,12 +1680,23 @@ function monthlyDebitSummary(dateOverride){
   return groups.get(key);
  };
  groupOf("smbccard"); // 内訳には常に出す
- for(const t of data.transactions){
-  if(ymOf(t.date)!==prevYM||!isCounted(t))continue;
+ // ME明細とCSV明細は切り方が違うため、ME明細があるカードはME分だけを数える
+ // （CSV分まで足すと同じ利用分が二重になる）。ME未連携カードはCSV・手入力を数える。
+ const cardKeyOf=t=>{
   const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
   const sub=t.subAccountName||"";
-  if(!(a?isCreditCardAccount(a):isCreditCardName(name))&&!isCreditCardName(sub))continue;
-  const key=cardGroupKey(isCreditCardName(sub)&&csvAccGroup(sub)==="smbccard"?sub:name);
+  if(!(a?isCreditCardAccount(a):isCreditCardName(name))&&!isCreditCardName(sub))return null;
+  return cardGroupKey(isCreditCardName(sub)&&csvAccGroup(sub)==="smbccard"?sub:name);
+ };
+ const meCardGroups=new Set();
+ for(const t of data.transactions){
+  if(ymOf(t.date)!==prevYM||!isCounted(t)||t.source!=="me")continue;
+  const key=cardKeyOf(t);if(key)meCardGroups.add(key);
+ }
+ for(const t of data.transactions){
+  if(ymOf(t.date)!==prevYM||!isCounted(t))continue;
+  const key=cardKeyOf(t);if(!key)continue;
+  if(t.source==="csv"&&meCardGroups.has(key))continue; // 二重計上防止
   groupOf(key).total+=t.type==="income"?-t.amount:t.amount;
  }
  for(const g of groups.values())g.total=Math.max(0,g.total);
@@ -1738,6 +1793,9 @@ function monthlyDebitSummary(dateOverride){
     として差し引く（明細が後から来たら実績に置き換わり、二重差し引きにはならない）。 */
  let cardTotal=0,cardPaid=0,cardRemaining=0;
  for(const g of groups.values()){
+  // 実際の請求額（実績・推定）が利用明細の合計を超える分は、明細に現れない
+  // 分割・リボの定額分等。合計を実績額に合わせて、残りがズレないようにする。
+  if(g.paid>g.total)g.total=g.paid;
   g.dueDate=dueDateOf(dueDayOf(g.key));
   g.presumed=0;
   const rest=Math.max(0,g.total-g.paid);
@@ -2359,6 +2417,9 @@ function viewSettings(){
  (data.csvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">毎日家計簿CSV取り込み：'+
   data.csvImportResult.imported+'件（重複除外'+data.csvImportResult.duplicates+'件・残高'+
   (data.csvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
+ (data.csvDedupeResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">CSV二重計上の解消：'+
+  data.csvDedupeResult.removed+'件削除（残高'+
+  (data.csvDedupeResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
  (data.accountDeleteResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント削除：'+
   esc((data.accountDeleteResult.removed||[]).join("・")||"対象なし")+
   '（明細は三井住友カードへ移動・他アカウント残高'+
