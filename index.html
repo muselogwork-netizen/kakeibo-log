@@ -102,11 +102,13 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 /* 今月の引き落とし額は3列目（ラベルは総資産と同じグレー、数字は緑） */
 .sum3 .debit-col{cursor:pointer}
 .sum3 .debit-col .v{color:var(--green)}
-.debit-total{text-align:center;font-size:30px;font-weight:700;margin:4px 0 2px;font-variant-numeric:tabular-nums}
-.debit-sub{text-align:center;color:var(--mut);font-size:13px;margin-bottom:8px;font-variant-numeric:tabular-nums}
-.debit-note{color:var(--mut);font-size:12.5px;line-height:1.65;margin:12px 2px 0}
-.debit-row{cursor:default}
-.debit-row .amt{font-size:16px}
+.debit-total{text-align:center;font-size:26px;font-weight:700;margin:2px 0 2px;font-variant-numeric:tabular-nums}
+.debit-sub{text-align:center;color:var(--mut);font-size:12px;margin-bottom:6px;font-variant-numeric:tabular-nums;line-height:1.5}
+.debit-note{color:var(--mut);font-size:12px;line-height:1.6;margin:12px 2px 0}
+.debit-row{cursor:default;padding:10px 12px;gap:10px}
+.debit-row .name{font-size:14px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4}
+.debit-row .sub{font-size:12px;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5;margin-top:2px;font-variant-numeric:tabular-nums}
+.debit-row .amt{font-size:15px;font-variant-numeric:tabular-nums}
 /* analysis */
 /* 円グラフも棒グラフと同じグレーのカードに収める。左上の期間・合計分の高さを
    上に確保し、その下の領域で円＋凡例を上下中央に置いて下の余白を減らす */
@@ -1596,7 +1598,7 @@ function txAccountLabel(t){
 }
 function cardGroupKey(name){return csvAccGroup(name)}
 function cardGroupLabel(key){
- return key==="smbccard"?"三井住友カード（Olive・Amazonマスター含む）":key;
+ return key==="smbccard"?"三井住友カード":key;
 }
 /* カード引き落とし明細なら対象カードのグループキー、不明なら""、違えばnull */
 function cardDebitGroup(t){
@@ -1656,9 +1658,24 @@ function monthlyDebitSummary(dateOverride){
   }
   if(left>0)groupOf("smbccard").paid+=left; // 超過分も引き落とし済みとして見せる
  }
+ /* 引き落とし日を過ぎても明細がMEに来ていない分は「引き落とし済み見込み」として
+    差し引く（明細が後から来たら実績に置き換わり、二重差し引きにはならない）。
+    三井住友カードの引き落とし明細はMEに届いていないことがあるため。 */
+ const dueDateOf=day=>{
+  let[y,m]=ym.split("-").map(Number);
+  let d=new Date(y,m-1,day);
+  const fmtD=dt=>dt.getFullYear()+"-"+String(dt.getMonth()+1).padStart(2,"0")+"-"+String(dt.getDate()).padStart(2,"0");
+  while(d.getDay()===0||d.getDay()===6||isJpHoliday(fmtD(d)))d.setDate(d.getDate()+1);
+  return fmtD(d);
+ };
  let cardTotal=0,cardPaid=0,cardRemaining=0;
  for(const g of groups.values()){
+  g.dueDate=dueDateOf(g.key==="PayPayカード"?27:26);
+  g.presumed=0;
+  const rest=Math.max(0,g.total-g.paid);
+  if(rest>0&&today>=g.dueDate){g.presumed=rest;g.paid+=rest}
   g.remaining=Math.max(0,g.total-g.paid);
+  g.paid=Math.min(g.total,g.paid); // 超過分は表示上の「済み」に含めない（合計−済み＝残り）
   cardTotal+=g.total;cardPaid+=g.paid;cardRemaining+=g.remaining;
  }
  // 固定支出分: 今月の固定支出のうち三井住友銀行引き落としのみ
@@ -1690,9 +1707,9 @@ function monthlyDebitSummary(dateOverride){
  return{ym,prevYM,today,
   cardGroups:[...groups.values()].filter(g=>g.key==="smbccard"||g.total>0||g.paid>0),
   cardDebits,cardTotal,cardPaid,cardRemaining,
-  fixedRows,fixedTotal,fixedPaid,fixedRemaining,
+  fixedRows,fixedTotal,fixedPaid:fixedTotal-fixedRemaining,fixedRemaining,
   excludedCardFixed,excludedOtherBankFixed,excludedOtherFixed,
-  total:cardTotal+fixedTotal,paid:cardPaid+fixedPaid,
+  total:cardTotal+fixedTotal,paid:(cardTotal+fixedTotal)-(cardRemaining+fixedRemaining),
   remaining:cardRemaining+fixedRemaining};
 }
 window.openMonthlyDebitDetail=()=>{
@@ -1701,18 +1718,22 @@ window.openMonthlyDebitDetail=()=>{
  const[y,m]=s.ym.split("-").map(Number);
  const[py,pm]=s.prevYM.split("-").map(Number);
  const cardRows=s.cardGroups.map(g=>
-  '<div class="row debit-row"><div class="main"><div class="name">'+esc(g.label)+"</div>"+
-  '<div class="sub">'+py+"年"+pm+"月利用分："+fmt(g.total)+"／引き落とし済み："+fmt(g.paid)+"</div></div>"+
+  '<div class="row debit-row"><div class="main"><div class="name">'+esc(g.label)+
+  (g.key==="smbccard"?' <span class="tag">Olive・Amazonマスター含む</span>':"")+"</div>"+
+  '<div class="sub">'+pm+"月利用 "+fmt(g.total)+"／済 "+fmt(g.paid)+
+  (g.presumed>0?"<br>"+esc(g.dueDate.slice(5).replace("-","/"))+"引き落とし済み見込み（明細未反映）":
+   g.remaining>0?"<br>"+esc(g.dueDate.slice(5).replace("-","/"))+"引き落とし予定":"")+
+  "</div></div>"+
   '<div class="amt '+(g.remaining>0?"red":"mut")+'">'+fmt(g.remaining)+"</div></div>").join("");
  const debitRows=s.cardDebits.length?s.cardDebits.map(d=>
   '<div class="row debit-row"><div class="main"><div class="name">'+esc(d.bank)+"から引き落とし</div>"+
-  '<div class="sub">'+esc(d.date.replace(/-/g,"/"))+"・"+esc(cardGroupLabel(d.key||"smbccard"))+"</div></div>"+
+  '<div class="sub">'+esc(d.date.slice(5).replace("-","/"))+"・"+esc(cardGroupLabel(d.key||"smbccard"))+"</div></div>"+
   '<div class="amt mut">−'+fmt(d.amount)+"</div></div>").join("")
   :'<div class="empty">今月の引き落としはまだありません</div>';
  const fixedRows=s.fixedRows.length?s.fixedRows.map(r=>
   '<div class="row debit-row"><div class="main"><div class="name">'+esc(r.name)+"</div>"+
-  '<div class="sub">三井住友銀行・'+esc(r.date.replace(/-/g,"/"))+"予定"+
-  (r.paid?"／引き落とし済み（"+esc(r.paidDate.replace(/-/g,"/"))+"・"+fmt(r.paidAmount)+"）":"／未引き落とし")+
+  '<div class="sub">'+esc(r.date.slice(5).replace("-","/"))+"予定"+
+  (r.paid?"／済（"+esc(r.paidDate.slice(5).replace("-","/"))+"・"+fmt(r.paidAmount)+"）":"／未引き落とし")+
   "</div></div>"+
   '<div class="amt '+(r.paid?"mut":"red")+'">'+fmt(r.paid?0:r.amount)+"</div></div>").join("")
   :'<div class="empty">三井住友銀行引き落としの固定支出はありません</div>';
@@ -1734,7 +1755,7 @@ window.openMonthlyDebitDetail=()=>{
  '<div class="rows">'+fixedRows+"</div>"+
  '<p class="debit-note">先月1日〜先月末のクレカ利用分と、今月の固定支出のうち'+
  "三井住友銀行引き落とし分だけを合計しています。先月分が遅れて反映された明細も、同期で入った時点で加算されます。"+
- "実際に引き落とされた分は差し引かれて残額が減ります。"+
+ "実際に引き落とされた分は差し引かれて残額が減ります。引き落とし日を過ぎても明細が反映されていないカード分は、引き落とし済み見込みとして差し引いています（明細が来たら実績に置き換わります）。"+
  "来月1日になると、対象は来月分に自動で切り替わります。"+
  (excluded.length?"<br>"+excluded.join("<br>"):"")+"</p>"+
  '<button class="btn btn-sub" onclick="closeModal()">閉じる</button>'+
