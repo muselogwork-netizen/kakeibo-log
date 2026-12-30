@@ -117,21 +117,30 @@ table.rank tr.tap{cursor:pointer}
 .ana-bar-seg{margin:10px 0 8px}
 .ana-bar-seg button{padding:6px 14px}
 .ana-bar-sub{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--mut);margin-bottom:4px}
-.ana-bar-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.ana-bar-chart{display:flex;align-items:stretch;gap:2px;height:148px}
-.ana-bar-col{flex:1;min-width:0;display:flex;flex-direction:column;padding:2px 0 0;border-radius:8px;color:var(--mut);font-size:10.5px;cursor:pointer}
+/* 目盛り: 左に金額ラベル（固定）、棒グラフ側に横線。ラベルと棒が重ならないよう列を分ける */
+.ana-bar-plot{display:flex;gap:6px;margin-top:8px}
+.ana-bar-axis{flex:none;position:relative;height:140px;pointer-events:none}
+.ana-bar-axis span{position:absolute;right:0;transform:translateY(50%);white-space:nowrap;
+font-size:10px;line-height:1.4;color:var(--mut);font-variant-numeric:tabular-nums}
+.ana-bar-scroll{flex:1;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ana-bar-chart{position:relative;display:flex;align-items:stretch;gap:2px;height:140px}
+.ana-bar-grid{position:absolute;left:0;right:0;top:2px;bottom:21px;pointer-events:none}
+.ana-bar-grid i{position:absolute;left:0;right:0;height:1px;background:rgba(255,255,255,.13)}
+.ana-bar-col{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;padding:2px 0 0;border-radius:8px;color:var(--mut);font-size:10.5px;cursor:pointer}
 .ana-bar-col.sel{background:rgba(255,255,255,.09);color:var(--ink);font-weight:700}
 .ana-bar-bars{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:2px;border-bottom:1px solid var(--line);padding:0 1px;min-height:0}
 .ana-bar{width:56%;min-width:3px;max-width:20px;border-radius:3px 3px 0 0}
 .ana-bar.exp{background:var(--red)} .ana-bar.inc{background:var(--blue)}
-.ana-bar-lb{padding:4px 0 1px;text-align:center;white-space:nowrap}
+.ana-bar-lb{height:21px;padding:4px 0 1px;line-height:16px;text-align:center;white-space:nowrap}
 .ana-bar-info{margin-top:10px;font-size:14.5px}
 .ana-bar-info b{font-weight:700}
-/* 分析: 円グラフ⇔棒グラフ 横スワイプ切替 */
-.ana-pager{overflow:hidden;transition:height .3s ease;touch-action:pan-y}
-.ana-pager-track{display:flex;width:200%;align-items:flex-start;transition:transform .3s ease}
+/* 分析: 円グラフ⇔棒グラフ 横スワイプ切替。
+   両ページの高さを固定し、切り替えても下のランキングが動かないようにする */
+.ana-pager{overflow:hidden;height:334px;touch-action:pan-y}
+.ana-pager-track{display:flex;width:200%;height:100%;align-items:stretch;transition:transform .3s ease}
 .ana-pager-track.dragging{transition:none}
-.ana-page{width:50%;flex:none;box-sizing:border-box}
+.ana-page{width:50%;height:100%;flex:none;box-sizing:border-box;
+display:flex;flex-direction:column;justify-content:center}
 .ana-dots{display:flex;justify-content:center;gap:2px;margin:0 0 6px}
 .ana-dots button{width:26px;height:24px;display:grid;place-items:center;cursor:pointer}
 .ana-dots i{width:8px;height:8px;border-radius:50%;background:#48484a;display:block}
@@ -1598,6 +1607,20 @@ function anaBarBuckets(){
  }
  return buckets;
 }
+/* 棒グラフの目盛り: 上限をきりのいい金額に切り上げて4等分し、常に4本引く。
+   棒の高さは最大値ではなく目盛りの上限(top)基準にして線と合わせる */
+function anaBarTicks(max){
+ if(!(max>0))return{step:10000,top:40000,ticks:[10000,20000,30000,40000]};
+ if(max<1000){ /* 小額は整数の間隔で */
+  const step=Math.max(1,Math.ceil(max/4)),top=step*4;
+  return{step,top,ticks:[step,step*2,step*3,top]};
+ }
+ const mag=Math.pow(10,Math.floor(Math.log10(max)));
+ let top=10*mag;
+ for(const c of[1,1.25,1.5,2,2.5,3,4,5,6,8,10])if(c*mag>=max){top=c*mag;break}
+ const step=top/4;
+ return{step,top,ticks:[step,step*2,step*3,top]};
+}
 function anaBarHTML(){
  /* 上部の支出/収入選択に連動し、選んでいる方だけを表示する */
  const kind=anaKind==="income"?"income":"expense";
@@ -1613,20 +1636,29 @@ function anaBarHTML(){
  const scope=anaBarMode==="day"?anaYM.replace("-","年")+"月":
   anaBarMode==="month"?anaYM.slice(0,4)+"年":"全期間";
  const minW=anaBarMode==="day"?buckets.length*17:0;
+ const{top,ticks}=anaBarTicks(max);
  const col=b=>{
-  const hgt=max&&val(b)?Math.max(2,Math.round(val(b)/max*100)):0;
+  const hgt=val(b)?Math.max(2,Math.round(val(b)/top*100)):0;
   return '<button class="ana-bar-col'+(sel&&b.key===sel.key?" sel":"")+'" onclick="selAnaBar(\''+b.key+'\')"'+
    ' aria-label="'+esc(b.full)+' '+kindLabel+fmt(val(b))+'">'+
    '<span class="ana-bar-bars"><span class="ana-bar '+cls+'" style="height:'+hgt+'%"></span></span>'+
    '<span class="ana-bar-lb">'+esc(b.label)+"</span></button>";
  };
+ /* 目盛り線は棒の裏に引き、金額ラベルは左の固定列に全部出す（￥100,000形式）。
+    ラベル位置は棒エリア（高さ117px＝140-上余白2-日付21）の割合に合わせる */
+ const grid='<div class="ana-bar-grid">'+ticks.map(v=>
+  '<i style="bottom:'+(v/top*100)+'%"></i>').join("")+"</div>";
+ const axisW=Math.ceil(12+(fmt(top).length-1)*5.8);
+ const axis='<div class="ana-bar-axis" style="width:'+axisW+'px">'+ticks.map(v=>
+  '<span style="bottom:calc(21px + '+(v/top*117)+'px)">'+fmt(v)+"</span>").join("")+"</div>";
  return '<div class="ana-bar-sec"><div class="ana-bar-head"><span>'+kindLabel+'の推移</span>'+
  '<span class="ana-bar-legend"><i class="'+cls+'"></i>'+kindLabel+'</span></div>'+
  '<div class="seg ana-bar-seg">'+[["day","日"],["month","月"],["year","年"]].map(([v,l])=>
   '<button class="'+(anaBarMode===v?"on":"")+'" onclick="setAnaBarMode(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
  '<div class="ana-bar-sub"><span>'+scope+'</span><span>最大：'+fmt(max)+"</span></div>"+
+ '<div class="ana-bar-plot">'+axis+
  '<div class="ana-bar-scroll"><div class="ana-bar-chart"'+(minW?' style="min-width:'+minW+'px"':"")+">"+
- buckets.map(col).join("")+"</div></div>"+
+ grid+buckets.map(col).join("")+"</div></div></div>"+
  (sel?'<div class="ana-bar-info"><b>'+esc(sel.full)+'</b>　'+kindLabel+'：<span class="'+
   (kind==="income"?"blue":"red")+'">'+fmt(val(sel))+"</span></div>":"")+"</div>";
 }
@@ -1637,8 +1669,7 @@ function anaPagerApply(){
  const pager=document.querySelector(".ana-pager");if(!pager)return;
  const track=pager.querySelector(".ana-pager-track");
  track.style.transform="translateX(-"+(anaChartPage*50)+"%)";
- const page=track.children[anaChartPage];
- if(page)pager.style.height=page.offsetHeight+"px";
+ /* 高さはCSSで固定（.ana-pager）し、ページ切替で下が動かないようにする */
  document.querySelectorAll(".ana-dots button").forEach((b,i)=>
   b.classList.toggle("on",i===anaChartPage));
 }
