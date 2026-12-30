@@ -804,6 +804,100 @@ function plansWithStatus(ym){
 }
 
 /* ---------- sync / seed merge ---------- */
+/* 毎日家計簿CSVの一括取り込み（同期ペイロードの csvImport、一度だけ適用）。
+   ME同期分と重なる明細は日付＋金額＋アカウントで照合して除外し、
+   取り込み前後で各アカウントの残高が変わらないよう初期残高／調整額で差し引く。
+   取り込み前のデータ全体は data.importBackup に控える。 */
+const CSV_CAT_ICONS={"交際費":"heart","美容":"lotus","趣味":"plane","引出し":"cash",
+ "振替手数料":"yen","滞納":"receipt","クレジットカード":"card","レジャー":"plane",
+ "立替":"lend","チャージ":"iccard"};
+function csvAccGroup(name){
+ const n=name||"";
+ if(["三井住友カード","Oliveクレジットカード","Amazonマスターカード",
+     "三井住友カード (SMBC ID)","Oliveフレキシブルペイ","Amazonマスター"].includes(n))return"smbccard";
+ if(n.includes("Suica"))return"suica";
+ return n;
+}
+function applyCsvImport(imp){
+ if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
+ if(!Array.isArray(data.csvImports))data.csvImports=[];
+ if(data.csvImports.includes(imp.id))return null; // 適用済み
+ // バックアップ（取り込み前の全体。明細はSupabase内だけに残る）
+ const{importBackup:_old,...snapshot}=data;
+ data.importBackup={importId:imp.id,at:new Date().toISOString(),
+  data:JSON.parse(JSON.stringify(snapshot))};
+ // 取り込み前の残高
+ const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ // アカウント追加（指定分だけ。既にあればそのまま、ポイント系は資産非計上にそろえる）
+ const addedAccounts=[];
+ for(const spec of imp.accounts||[]){
+  let a=accByName(spec.name);
+  if(!a){a={id:uid(),name:spec.name,icon:P[spec.icon]?spec.icon:"bank",
+   excludeAsset:!!spec.excludeAsset,meNames:[],initialBalance:0,meBalance:null};
+   data.accounts.push(a);addedAccounts.push(spec.name);
+   forgetDeletedAccount(spec.name);}
+  else if(spec.excludeAsset&&!a.excludeAsset)a.excludeAsset=true;
+ }
+ const resolveAcc=name=>{
+  let a=accByName(name);
+  if(a)return a;
+  // Olive/Amazonのアカウントが無い（削除済み等）場合は三井住友カードへ集約
+  if(csvAccGroup(name)==="smbccard")return accByName("三井住友カード");
+  return null;
+ };
+ const ensureCat=(name,type)=>{
+  let c=catByName(name,type);
+  if(!c){c={id:"cat_"+(type==="income"?"i_":"e_")+name,name,
+    icon:CSV_CAT_ICONS[name]||CAT_ICON_BY_NAME[name]||"tag"};
+   data.categories[type==="income"?"income":"expense"].push(c);
+   addedCategories.push(name);}
+  return c;
+ };
+ const addedCategories=[];
+ // 既存明細（ME同期分・手入力分）との重複照合用マルチセット
+ const existing=new Map();
+ const bump=k=>existing.set(k,(existing.get(k)||0)+1);
+ for(const t of data.transactions){
+  const acc=accById(t.accountId);
+  const name=acc?acc.name:(t.accountName===UNSUPPORTED_ACC?(t.subAccountName||""):(t.accountName||""));
+  bump(t.date+"|"+t.amount+"|"+csvAccGroup(name));
+ }
+ const seenUuid=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+ let imported=0,duplicates=0,unassigned=0;
+ for(const s of imp.transactions){
+  if(s.csvUuid&&seenUuid.has(s.csvUuid)){duplicates++;continue}
+  const key=s.date+"|"+s.amount+"|"+csvAccGroup(s.accountName);
+  if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
+  const acc=resolveAcc(s.accountName);
+  if(!acc)unassigned++;
+  const cat=ensureCat(s.categoryName||"未分類",s.type);
+  data.transactions.push({id:"csv_"+(s.csvUuid||uid()),csvUuid:s.csvUuid||null,
+   date:s.date,type:s.type,amount:s.amount,categoryId:cat.id,categoryName:cat.name,
+   accountId:acc?acc.id:null,accountName:acc?acc.name:s.accountName,
+   memo:s.memo||"",source:"csv",excluded:false,edited:false});
+  if(s.csvUuid)seenUuid.add(s.csvUuid);
+  imported++;
+ }
+ // 残高合わせ: 既存アカウントは取り込み前の残高に戻す
+ for(const a of data.accounts){
+  if(!before.has(a.id))continue; // 新規アカウントは取り込み分がそのまま残高
+  const delta=accBalance(a)-before.get(a.id);
+  if(delta!==0){
+   if(a.meBalance!=null)a.balanceOffset=(a.balanceOffset||0)-delta;
+   else a.initialBalance=(a.initialBalance||0)-delta;
+  }
+ }
+ const mismatched=data.accounts.filter(a=>before.has(a.id)&&accBalance(a)!==before.get(a.id))
+  .map(a=>a.name);
+ data.transactions.sort((a,b)=>a.date<b.date?-1:1);
+ data.csvImports.push(imp.id);
+ const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
+  excludedAccounts:imp.excludedAccountCount||0,unassigned,
+  addedAccounts,addedCategories:[...new Set(addedCategories)],
+  balanceMatched:mismatched.length===0,mismatched};
+ data.csvImportResult=result;
+ return result;
+}
 function mergeSync(sync){
  purgeUnsupportedAccount();
  let added=0,updated=0;
@@ -847,7 +941,8 @@ function mergeSync(sync){
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
  data.lastSync=sync.generatedAt||new Date().toISOString();
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
- return{added,updated};
+ const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
+ return{added,updated,csvImported:csv?csv.imported:0,csv};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -879,6 +974,7 @@ window.tapSync=async()=>{
   lastAutoSyncAt=Date.now();
   if(!sync){hideSyncInd();toast("同期データがまだありません");return}
   const r=mergeSync(sync);data.seeded=true;save();
+  if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない
   if(!$("#modal").innerHTML)render();
   showSyncInd("同期しました",1400);
@@ -899,10 +995,11 @@ async function autoSync(force){
   if(!sync){hideSyncInd();return null}
   const first=!data.seeded;
   const r=mergeSync(sync);data.seeded=true;
-  if(r.added||r.updated||first)save();
+  if(r.added||r.updated||r.csvImported||first)save();
   // 入力中（モーダル表示中）は画面を作り直さない
   if(!$("#modal").innerHTML)render();
-  if(first&&r.added)toast("過去分を取り込みました");
+  if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
+  else if(first&&r.added)toast("過去分を取り込みました");
   showSyncInd("同期しました",1400);
   return r;
  }catch(e){
@@ -1153,9 +1250,11 @@ function txAccDelta(t,a){
 function accBalance(a){
  const manual=data.transactions.filter(t=>t.source!=="me")
   .reduce((s,t)=>s+txAccDelta(t,a),0);
- if(a.meBalance!=null)return a.meBalance+manual;
+ // balanceOffset: CSV取り込み等で過去明細を入れた時に、現在の残高が
+ // 取り込み前と変わらないよう差し引きする調整額（初期残高の調整に相当）
+ if(a.meBalance!=null)return a.meBalance+manual+(a.balanceOffset||0);
  const all=data.transactions.reduce((s,t)=>s+txAccDelta(t,a),0);
- return (a.initialBalance||0)+all;
+ return (a.initialBalance||0)+all+(a.balanceOffset||0);
 }
 let accSort={on:false};
 window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
@@ -1800,6 +1899,9 @@ function viewSettings(){
  '<div class="link-row" onclick="openCatManager(\'income\')"><span>収入カテゴリ</span><span class="mut">›</span></div>'+
  "</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px;margin:10px 4px 0">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"")+
+ (data.csvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">毎日家計簿CSV取り込み：'+
+  data.csvImportResult.imported+'件（重複除外'+data.csvImportResult.duplicates+'件・残高'+
+  (data.csvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
  '<button class="btn btn-danger" onclick="logout()">ログアウト</button>';
 }
 function viewFixed(){
