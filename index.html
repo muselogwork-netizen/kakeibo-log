@@ -108,6 +108,25 @@ table.rank .r{text-align:right}
 table.rank tr.tap{cursor:pointer}
 .legend .tap{cursor:pointer}
 .ana-sort{background:rgba(44,44,46,.72);border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;flex:none}
+/* 分析: 日毎・月毎・年毎の収支棒グラフ */
+.ana-bar-sec{margin:14px 0 4px;background:var(--card);border-radius:16px;padding:14px 12px 12px}
+.ana-bar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;font-weight:700}
+.ana-bar-legend{font-size:12px;font-weight:400;color:var(--mut);white-space:nowrap}
+.ana-bar-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 4px 0 10px;vertical-align:-1px}
+.ana-bar-legend i.exp{background:var(--red)} .ana-bar-legend i.inc{background:var(--blue)}
+.ana-bar-seg{margin:10px 0 8px}
+.ana-bar-seg button{padding:6px 14px}
+.ana-bar-sub{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--mut);margin-bottom:4px}
+.ana-bar-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ana-bar-chart{display:flex;align-items:stretch;gap:2px;height:148px}
+.ana-bar-col{flex:1;min-width:0;display:flex;flex-direction:column;padding:2px 0 0;border-radius:8px;color:var(--mut);font-size:10.5px;cursor:pointer}
+.ana-bar-col.sel{background:rgba(255,255,255,.09);color:var(--ink);font-weight:700}
+.ana-bar-bars{flex:1;display:flex;align-items:flex-end;justify-content:center;gap:2px;border-bottom:1px solid var(--line);padding:0 1px;min-height:0}
+.ana-bar{width:38%;min-width:3px;max-width:14px;border-radius:3px 3px 0 0}
+.ana-bar.exp{background:var(--red)} .ana-bar.inc{background:var(--blue)}
+.ana-bar-lb{padding:4px 0 1px;text-align:center;white-space:nowrap}
+.ana-bar-info{margin-top:10px;font-size:14.5px}
+.ana-bar-info b{font-weight:700}
 /* nav */
 .nav{position:fixed;left:10px;right:10px;bottom:calc(3px + env(safe-area-inset-bottom)*.25);background:rgba(28,28,30,.96);
 border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rgba(0,0,0,.6)}
@@ -496,6 +515,7 @@ const openDays=new Set();
 window.toggleDay=d=>{openDays.has(d)?openDays.delete(d):openDays.add(d);render()};
 let curYM=ymOf(todayStr()), selDate=todayStr(), anaMode="month", anaYM=ymOf(todayStr()), anaKind="expense";
 let anaDetail=null, anaCats=[]; // 分析カテゴリ明細 {cat,kind,mode,ym,sort:"date"|"amount"}
+let anaBarMode="day", anaBarSel=null; // 分析棒グラフ: day|month|year と選択中の棒キー
 let authMode="login";
 let accDetailId=null,accDetailMode="month",accMonthYM=ymOf(todayStr()),accMonthFilter="both";
 
@@ -1539,6 +1559,64 @@ function viewAccMonth(){
 
 /* ---------- analysis ---------- */
 const PIE_COLORS=["#0a84ff","#ff453a","#ff9f0a","#ffd60a","#a6c93c","#30d158","#64d2ff","#bf5af2","#ff6482","#ac8e68","#98989f"];
+/* 収支棒グラフの集計（振替・除外は含めない）:
+   day=表示中(anaYM)の月の日ごと / month=表示中の年の月ごと / year=データのある年ごと */
+function anaBarBuckets(){
+ const buckets=[];
+ if(anaBarMode==="month"){
+  const y=anaYM.slice(0,4);
+  for(let m=1;m<=12;m++)buckets.push({key:y+"-"+String(m).padStart(2,"0"),
+   label:m+"月",full:y+"年"+m+"月",exp:0,inc:0});
+ }else if(anaBarMode==="year"){
+  const years=[...new Set(data.transactions.filter(isCounted).map(t=>t.date.slice(0,4)))].sort();
+  if(!years.length)years.push(todayStr().slice(0,4));
+  for(const y of years)buckets.push({key:y,label:y,full:y+"年",exp:0,inc:0});
+ }else{
+  const[y,m]=anaYM.split("-").map(Number);
+  const ndays=new Date(y,m,0).getDate();
+  for(let d=1;d<=ndays;d++)buckets.push({key:anaYM+"-"+String(d).padStart(2,"0"),
+   label:String(d),full:m+"月"+d+"日",exp:0,inc:0});
+ }
+ const byKey=new Map(buckets.map(b=>[b.key,b]));
+ for(const t of data.transactions){
+  if(!isCounted(t))continue;
+  const key=anaBarMode==="day"?t.date:anaBarMode==="month"?ymOf(t.date):t.date.slice(0,4);
+  const b=byKey.get(key);if(!b)continue;
+  if(t.type==="expense")b.exp+=t.amount;
+  else if(t.type==="income")b.inc+=t.amount;
+ }
+ return buckets;
+}
+function anaBarHTML(){
+ const buckets=anaBarBuckets();
+ const max=Math.max(0,...buckets.flatMap(b=>[b.exp,b.inc]));
+ const today=todayStr();
+ const curKey=anaBarMode==="day"?today:anaBarMode==="month"?ymOf(today):today.slice(0,4);
+ const sel=buckets.find(b=>b.key===anaBarSel)||buckets.find(b=>b.key===curKey)||
+  [...buckets].reverse().find(b=>b.exp||b.inc)||buckets[buckets.length-1];
+ const scope=anaBarMode==="day"?anaYM.replace("-","年")+"月":
+  anaBarMode==="month"?anaYM.slice(0,4)+"年":"全期間";
+ const minW=anaBarMode==="day"?buckets.length*17:0;
+ const col=b=>{
+  const hgt=v=>max&&v?Math.max(2,Math.round(v/max*100)):0;
+  return '<button class="ana-bar-col'+(sel&&b.key===sel.key?" sel":"")+'" onclick="selAnaBar(\''+b.key+'\')"'+
+   ' aria-label="'+esc(b.full)+' 支出'+fmt(b.exp)+' 収入'+fmt(b.inc)+'">'+
+   '<span class="ana-bar-bars"><span class="ana-bar exp" style="height:'+hgt(b.exp)+'%"></span>'+
+   '<span class="ana-bar inc" style="height:'+hgt(b.inc)+'%"></span></span>'+
+   '<span class="ana-bar-lb">'+esc(b.label)+"</span></button>";
+ };
+ return '<div class="ana-bar-sec"><div class="ana-bar-head"><span>収支の推移</span>'+
+ '<span class="ana-bar-legend"><i class="exp"></i>支出<i class="inc"></i>収入</span></div>'+
+ '<div class="seg ana-bar-seg">'+[["day","日"],["month","月"],["year","年"]].map(([v,l])=>
+  '<button class="'+(anaBarMode===v?"on":"")+'" onclick="setAnaBarMode(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
+ '<div class="ana-bar-sub"><span>'+scope+'</span><span>最大：'+fmt(max)+"</span></div>"+
+ '<div class="ana-bar-scroll"><div class="ana-bar-chart"'+(minW?' style="min-width:'+minW+'px"':"")+">"+
+ buckets.map(col).join("")+"</div></div>"+
+ (sel?'<div class="ana-bar-info"><b>'+esc(sel.full)+'</b>　支出：<span class="red">'+fmt(sel.exp)+
+  '</span>　収入：<span class="blue">'+fmt(sel.inc)+"</span></div>":"")+"</div>";
+}
+window.setAnaBarMode=v=>{anaBarMode=v;anaBarSel=null;render()};
+window.selAnaBar=key=>{anaBarSel=key;render()};
 function viewAnalysis(){
  let txs,label;
  if(anaMode==="month"){txs=monthTx(anaYM);label=anaYM.replace("-","年")+"月"}
@@ -1560,7 +1638,8 @@ function viewAnalysis(){
  '<div class="cal-head"><button onclick="moveMonth(\'ana\',-1)">‹</button><div class="ym">'+label+'</div>'+
  '<button onclick="moveMonth(\'ana\',1)">›</button></div>'+
  '<div class="seg" style="margin-bottom:6px">'+[["expense","支出"],["income","収入"]].map(([v,l])=>
-  '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
+  '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>"+
+ anaBarHTML();
  const fab=todayFabHTML(!(anaMode==="month"&&anaYM===ymOf(todayStr())),"ana");
  if(!total)return h+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div>'+fab;
  anaCats=sorted.map(([k])=>k);
