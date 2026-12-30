@@ -109,8 +109,12 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .debit-row .amt{font-size:16px}
 /* analysis */
 /* 円グラフも棒グラフと同じグレーのカードに収め、円＋凡例を中央に寄せる */
-.pie-sec{background:var(--card);border-radius:16px;padding:14px 12px;flex:1;min-height:0;
+.pie-sec{position:relative;background:var(--card);border-radius:16px;padding:14px 12px;flex:1;min-height:0;
 display:flex;align-items:center;justify-content:center}
+/* 円グラフカード左上: 期間と合計（絶対配置で円＋凡例の中央配置と固定高さを崩さない） */
+.pie-head{position:absolute;top:14px;left:16px;pointer-events:none}
+.pie-head .p{color:var(--mut);font-size:12.5px;font-weight:600;line-height:1.35}
+.pie-head .t{font-size:15px;font-weight:700;line-height:1.35;margin-top:1px;font-variant-numeric:tabular-nums}
 .pie-wrap{display:flex;align-items:center;justify-content:center;gap:20px;width:100%}
 .pie-chart{width:min(200px,52vw);aspect-ratio:1;border-radius:50%;flex:none}
 .legend{font-size:13px;line-height:1.9;flex:none;min-width:92px}
@@ -2193,9 +2197,11 @@ function viewAnalysis(){
   '<button class="'+(anaKind===v?"on":"")+'" onclick="anaKind=\''+v+'\';render()">'+l+"</button>").join("")+"</div>";
  const fab=todayFabHTML(!(anaMode==="month"&&anaYM===ymOf(todayStr())),"ana");
  anaCats=sorted.map(([k])=>k);
- const piePage=total?'<div class="pie-sec"><div class="pie-wrap"><div class="pie-chart" style="background:conic-gradient('+stops+')"></div>'+
+ const pieHead='<div class="pie-head"><div class="p">'+esc(label)+'</div>'+
+  '<div class="t">'+(anaKind==="income"?"収入":"支出")+'合計：<span class="'+amtClsFor(anaKind)+'">'+fmt(total)+'</span></div></div>';
+ const piePage=total?'<div class="pie-sec">'+pieHead+'<div class="pie-wrap"><div class="pie-chart" style="background:conic-gradient('+stops+')"></div>'+
  '<div class="legend">'+sorted.slice(0,9).map(([k],i)=>'<div class="tap" onclick="openAnaDetail('+i+')"><i style=\'background:'+PIE_COLORS[i%PIE_COLORS.length]+"'></i>"+esc(k)+"</div>").join("")+"</div></div></div>"
- :'<div class="pie-sec"><div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div></div>';
+ :'<div class="pie-sec">'+pieHead+'<div class="empty">'+(anaKind==="income"?"収入":"支出")+'がありません</div></div>';
  h+='<div class="ana-pager" ontouchstart="anaSwipeStart(event)" ontouchmove="anaSwipeMove(event)"'+
  ' ontouchend="anaSwipeEnd()" ontouchcancel="anaSwipeEnd()">'+
  '<div class="ana-pager-track" style="transform:translateX(-'+(anaChartPage*50)+'%)">'+
