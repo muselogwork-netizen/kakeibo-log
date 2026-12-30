@@ -1249,8 +1249,7 @@ function mergeSync(sync){
      deletedMeIds.has(s.meId))continue;
   const acc=resolveSyncAccount(s.accountName,s.subAccountName);
   // 「未対応金融機関」で口座名が一致した明細は、紐付け先のアカウント名で持つ
-  const accName=acc&&(s.accountName===UNSUPPORTED_ACC||csvAccGroup(s.accountName)==="smbccard")
-   ?acc.name:(s.accountName===NONE_ACC?"":s.accountName);
+  const accName=acc?acc.name:(s.accountName===NONE_ACC?"":s.accountName);
   const learned=data.descMap[s.memo];
   const catName=(s.type==="transfer"||s.excluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
@@ -1278,12 +1277,25 @@ function mergeSync(sync){
  const balSum=new Map();
  for(const b of sync.balances||[]){
   if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
-  const a=accByName(b.name); if(!a)continue;
+  if(b.category==="ポイント・マイル")continue; // ポイントをカード残高に合算しない
+  const a=accByName(b.name)||ensureAccount(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
   balSum.set(a.id,cur);
  }
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
+ /* ME残高一覧に無くなったアカウント（財布等）の古いME残高を残すとズレるため消す。
+    初期化済み・手入力専用（meNamesなし）は対象外 */
+ if((sync.balances||[]).length){
+  const present=new Set((sync.balances||[]).map(b=>b.name));
+  for(const a of data.accounts){
+   if(a.meBalance==null||!(a.meNames||[]).length)continue;
+   if(isSyncExcludedName(a.name))continue;
+   if(![a.name,...(a.meNames||[])].some(n=>present.has(n))){
+    a.meBalance=null;delete a.meBalanceDate;
+   }
+  }
+ }
  /* 残高履歴（銀行・カード）: MEコネクタは振替明細を返さないため、銀行からの
     カード引き落とし明細が届かない。引き落とし実績の推定だけに使い、
     アカウント作成・残高表示には使わない（初期化済み楽天カードも復活させない） */
