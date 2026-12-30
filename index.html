@@ -573,6 +573,15 @@ function rememberDeletedAccount(a){if(!Array.isArray(data.deletedAccounts))data.
 function forgetDeletedAccount(name){if(!Array.isArray(data.deletedAccounts))return;
  data.deletedAccounts=data.deletedAccounts.filter(d=>typeof d==="string"?d!==name:
   d&&d.name!==name&&!(d.meNames||[]).includes(name))}
+/* 直輝が手で作った／設定を触ったアカウントは、同期や一度だけの自動操作で
+   消したり名前・アイコン・資産非計上・並び順を上書きしたりしない。
+   manual=手で新規作成（ME明細・残高も流し込まない）、
+   userManaged=手で編集・切替した（設定を守る。ME残高の更新自体は従来通り） */
+const isManualAccount=a=>!!(a&&a.manual);
+const isUserManagedAccount=a=>!!(a&&(a.manual||a.userManaged));
+function findSmbcCardAccount(){
+ return data.accounts.find(a=>csvAccGroup(a.name)==="smbccard"||
+  (a.meNames||[]).some(n=>csvAccGroup(n)==="smbccard"))||null}
 /* 同期除外アカウント（明細を初期化した楽天カード等）。
    ME同期で明細・残高が再び入ってこないよう、名前と同期名で弾く */
 function syncExcludedNames(){const out=new Set();
@@ -593,7 +602,8 @@ const UNSUPPORTED_ACC="未対応金融機関";
 function purgeUnsupportedAccount(){
  if(!Array.isArray(data.deletedAccounts))data.deletedAccounts=[];
  if(!Array.isArray(data.accounts))data.accounts=[];
- const targets=data.accounts.filter(a=>a.name===UNSUPPORTED_ACC);
+ const targets=data.accounts.filter(a=>a.name===UNSUPPORTED_ACC&&
+  !isUserManagedAccount(a)); // 手で作った／触った分は消さない
  const removedIds=new Set(targets.map(a=>a.id));
  const meNames=new Set([UNSUPPORTED_ACC]);
  for(const d of data.deletedAccounts)
@@ -605,9 +615,11 @@ function purgeUnsupportedAccount(){
  let changed=!hadTombstone||targets.length>0;
  data.accounts=data.accounts.filter(a=>!removedIds.has(a.id));
  for(const a of data.accounts){ // 名前を変えて使っているアカウントは消さない（同期名だけ外す）
-  if((a.meNames||[]).includes(UNSUPPORTED_ACC)){a.meNames=a.meNames.filter(n=>n!==UNSUPPORTED_ACC);changed=true}
+  if(!isUserManagedAccount(a)&&(a.meNames||[]).includes(UNSUPPORTED_ACC)){
+   a.meNames=a.meNames.filter(n=>n!==UNSUPPORTED_ACC);changed=true}
  }
  for(const t of data.transactions||[]){
+  if(t.edited||t.source==="manual")continue; // 手入力・編集済み明細は同期で触らない
   if(removedIds.has(t.accountId)){t.accountId=null;changed=true}
   if(removedIds.has(t.toAccountId)){t.toAccountId=null;changed=true}
   // 口座名が既存アカウントと一致する明細は、そのアカウントに紐付け直す
@@ -627,21 +639,30 @@ function purgeUnsupportedAccount(){
 const NONE_ACC="なし"; // ME手入力明細の受け皿名。アカウントは作らない
 function resolveSyncAccount(accountName,subAccountName){
  if(accountName===NONE_ACC)return null;
- // Olive/Amazonは三井住友カードに集約（アカウント削除後も明細取り込みは止めない）
- if(csvAccGroup(accountName)==="smbccard")
-  return accByName("三井住友カード")||ensureAccount("三井住友カード");
+ // Olive/Amazonは三井住友カードに集約（アカウント削除後も明細取り込みは止めない）。
+ // 名前を手で変えた三井住友カードも同期名で見つけ、旧名で作り直さない。
+ // 手で削除した場合は削除済み記録で弾き、復活させない。
+ if(csvAccGroup(accountName)==="smbccard"){
+  const a=findSmbcCardAccount();
+  if(a)return isManualAccount(a)?null:a;
+  return ensureAccount("三井住友カード");
+ }
  if(accountName===UNSUPPORTED_ACC){
   if(!subAccountName||subAccountName===UNSUPPORTED_ACC)return null;
   const a=accByName(subAccountName);
-  return a&&a.name!==UNSUPPORTED_ACC?a:null;
+  return a&&a.name!==UNSUPPORTED_ACC&&!isManualAccount(a)?a:null;
  }
+ const existing=accByName(accountName);
+ if(existing)return isManualAccount(existing)?null:existing;
  return ensureAccount(accountName);
 }
 function ensureAccount(name){
  if(name===UNSUPPORTED_ACC||name===NONE_ACC)return null; // 同期取り込みでも作らない
- if(csvAccGroup(name)==="smbccard"&&name!=="三井住友カード")
-  return accByName("三井住友カード")||ensureAccount("三井住友カード");
- let a=accByName(name); if(a)return a;
+ if(csvAccGroup(name)==="smbccard"){
+  const card=findSmbcCardAccount(); if(card)return isManualAccount(card)?null:card;
+  if(name!=="三井住友カード")return ensureAccount("三井住友カード");
+ }
+ let a=accByName(name); if(a)return isManualAccount(a)?null:a;
  if(isDeletedAccount(name))return null; // 削除済みアカウントは同期で復活させない
  a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,meNames:[name],initialBalance:0,meBalance:null};
  data.accounts.push(a); return a;
@@ -865,19 +886,12 @@ function applyCsvImport(imp){
   data:JSON.parse(JSON.stringify(snapshot))};
  // 取り込み前の残高
  const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
- // アカウント追加（指定分だけ。既にあればそのまま、ポイント系は資産非計上にそろえる）
+ // アカウントは取り込みで作らない・消さない・設定を上書きしない。
+ // 無いアカウントの明細はアカウント未設定で残す（手で削除した分も復活させない）
  const addedAccounts=[];
- for(const spec of imp.accounts||[]){
-  let a=accByName(spec.name);
-  if(!a){a={id:uid(),name:spec.name,icon:P[spec.icon]?spec.icon:"bank",
-   excludeAsset:!!spec.excludeAsset,meNames:[],initialBalance:0,meBalance:null};
-   data.accounts.push(a);addedAccounts.push(spec.name);
-   forgetDeletedAccount(spec.name);}
-  else if(spec.excludeAsset&&!a.excludeAsset)a.excludeAsset=true;
- }
  const resolveAcc=name=>{
   let a=accByName(name);
-  if(a)return a;
+  if(a)return isManualAccount(a)?null:a;
   // Olive/Amazonのアカウントが無い（削除済み等）場合は三井住友カードへ集約
   if(csvAccGroup(name)==="smbccard")return accByName("三井住友カード");
   return null;
@@ -956,13 +970,9 @@ function applyAccountReset(reset){
  const{importBackup:_ib,resetBackup:_rb,...snapshot}=data;
  data.resetBackup={resetId:reset.id,at:new Date().toISOString(),
   data:JSON.parse(JSON.stringify(snapshot))};
- // 対象アカウント（無ければ空で作って残す）
- const targets=reset.accounts.map(name=>{
-  let a=accByName(name);
-  if(!a){a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,
-   meNames:[],initialBalance:0,meBalance:null};data.accounts.push(a)}
-  return a;
- });
+ // 対象アカウント（無ければ作らない。手で削除した分を復活させない）
+ const targets=reset.accounts.map(name=>accByName(name))
+  .filter(a=>a&&!isManualAccount(a));
  const targetIds=new Set(targets.map(a=>a.id));
  const targetNames=new Set();
  for(const a of targets){targetNames.add(a.name);for(const n of a.meNames||[])targetNames.add(n)}
@@ -1030,8 +1040,13 @@ function applyAccountDelete(del){
  const moved={},detached={},fixedRenamed={};
  const removed=[];
  for(const spec of del.accounts){
-  const target=data.accounts.find(a=>a.name===spec.name)||accByName(spec.name);
-  const dest=spec.moveTo?accByName(spec.moveTo):null;
+  const found=data.accounts.find(a=>a.name===spec.name)||accByName(spec.name);
+  // 手で作った／触ったアカウントは一度だけ操作でも消さない
+  const target=found&&isUserManagedAccount(found)?null:found;
+  if(found&&!target){moved[spec.name]=0;detached[spec.name]=0;
+   fixedRenamed[spec.name]=0;continue}
+  const destFound=spec.moveTo?accByName(spec.moveTo):null;
+  const dest=destFound&&isManualAccount(destFound)?null:destFound;
   moved[spec.name]=0;detached[spec.name]=0;fixedRenamed[spec.name]=0;
   const targetNames=new Set([spec.name,...(spec.meNames||[]),
    ...(target?target.meNames||[]:[])]);
@@ -1161,7 +1176,8 @@ function applyCsvRemove(rem){
   const usedByTx=data.transactions.some(t=>t.accountId===a.id||t.toAccountId===a.id);
   const usedByFixed=(data.fixed||[]).some(f=>f.accountName===name)||
    (data.fixedTransfers||[]).some(f=>f.fromAccountName===name||f.toAccountName===name);
-  if(keepZero.has(name)||usedByTx||usedByFixed){keptAccounts.push(name);continue}
+  if(keepZero.has(name)||usedByTx||usedByFixed||isUserManagedAccount(a)){
+   keptAccounts.push(name);continue}
   data.accounts=data.accounts.filter(x=>x.id!==a.id);
   rememberDeletedAccount(a); // 同期で復活させない（手で再追加すれば解除される）
   removedAccounts.push(name);
@@ -1171,7 +1187,8 @@ function applyCsvRemove(rem){
  // （初期化済みは0のまま。ME残高がある場合は現在のME残高を正として維持）。
  for(const a of data.accounts){
   if(addedAccNames.has(a.name)){
-   if(keepZero.has(a.name)&&!data.transactions.some(t=>t.accountId===a.id||t.toAccountId===a.id)){
+   if(keepZero.has(a.name)&&!isUserManagedAccount(a)&&
+      !data.transactions.some(t=>t.accountId===a.id||t.toAccountId===a.id)){
     a.initialBalance=0;a.meBalance=null;delete a.meBalanceDate;a.balanceOffset=0;
    }else if(a.meBalance==null){
     a.initialBalance=0;a.balanceOffset=0;
@@ -1250,21 +1267,18 @@ function pointAccName(meName){
   (String(meName||"").replace(/[（(].*$/,"").trim()+"ポイント");
 }
 function ensurePointAccount(name){
- let a=data.accounts.find(x=>x.name===name);
- if(a){
-  if(!a.pointAccount){a.pointAccount=true;a.excludeAsset=true;
-   if(!P[a.icon])a.icon="star"}
-  return a;
- }
- // CSV取り消しで削除済みとして記録された分は一度だけ復活させる。
- // 復活後に手で削除した場合は、その削除を尊重して再び作らない
- if(!Array.isArray(data.pointRevived))data.pointRevived=[];
- if(isDeletedAccount(name)&&data.pointRevived.includes(name))return null;
- forgetDeletedAccount(name);
- if(!data.pointRevived.includes(name))data.pointRevived.push(name);
- a={id:uid(),name,icon:"star",excludeAsset:true,meNames:[],
-  initialBalance:0,meBalance:null,pointAccount:true};
- data.accounts.push(a);return a;
+ // ポイント残高は既にあるアカウントにだけ入れる。無い場合は作らない
+ // （手で削除した分はもちろん、自動復活でもアカウントを増やさない）。
+ // 名前を手で変えた分は pointKey で見つけ、旧名で作り直さない。
+ let a=data.accounts.find(x=>x.pointKey===name)||
+  data.accounts.find(x=>x.name===name);
+ if(!a)return null;
+ if(isManualAccount(a))return null; // 手で作った分には残高を流し込まない
+ if(!a.pointKey)a.pointKey=name;
+ if(!a.pointAccount){a.pointAccount=true;
+  if(!isUserManagedAccount(a)){a.excludeAsset=true;
+   if(!P[a.icon])a.icon="star"}}
+ return a;
 }
 function backupAccBalance(name){
  for(const bk of[data.csvRemoveBackup,data.dedupeBackup,
@@ -1284,17 +1298,15 @@ function backupAccBalance(name){
  return null;
 }
 function restoreDPointAccount(){
- const existing=data.accounts.find(x=>x.name==="dポイント");
- if(existing){
-  if(!existing.pointAccount){existing.pointAccount=true;
-   existing.excludeAsset=true;if(!P[existing.icon])existing.icon="star"}
-  return existing;
- }
- const prev=backupAccBalance("dポイント");
- if(prev==null)return null; // 前に無かったアカウントは新しく作らない
- const a=ensurePointAccount("dポイント");
- if(a)a.initialBalance=prev;
- return a;
+ // dポイントも既にある場合だけ残す。無ければ作らない・復活させない
+ const existing=data.accounts.find(x=>x.pointKey==="dポイント")||
+  data.accounts.find(x=>x.name==="dポイント");
+ if(!existing||isManualAccount(existing))return null;
+ if(!existing.pointKey)existing.pointKey="dポイント";
+ if(!existing.pointAccount){existing.pointAccount=true;
+  if(!isUserManagedAccount(existing)){existing.excludeAsset=true;
+   if(!P[existing.icon])existing.icon="star"}}
+ return existing;
 }
 /* アカウントの同期復活（同期ペイロードの accountRestore、一度だけ適用）。
    初期化で同期除外した楽天カードをME反映に戻す（2026-12-31 直輝の指示）。
@@ -1304,24 +1316,26 @@ function applyAccountRestore(restore,sync){
  if(!restore||!restore.id||!Array.isArray(restore.accounts))return null;
  if(!Array.isArray(data.accountRestores))data.accountRestores=[];
  if(data.accountRestores.includes(restore.id))return null; // 適用済み
- const names=new Set(restore.accounts);
+ // 手で削除した分（削除済み記録あり）と手で作った分は対象外。
+ // アカウントを作ったり削除済み記録を消したりはしない
+ const names=new Set(restore.accounts.filter(name=>{
+  const a=accByName(name);
+  return a&&!isManualAccount(a)&&!isDeletedAccount(name)&&
+   !(a.meNames||[]).some(isDeletedAccount)}));
+ if(!names.size){data.accountRestores.push(restore.id);return null}
  data.syncExcludedAccounts=(data.syncExcludedAccounts||[]).filter(d=>
   !(typeof d==="string"?names.has(d):d&&(names.has(d.name)||
    (d.meNames||[]).some(n=>names.has(n)))));
  data.csvExcludedAccounts=(data.csvExcludedAccounts||[]).filter(n=>!names.has(n));
- for(const name of names)forgetDeletedAccount(name);
  // 初期化時に控えた削除済み明細IDのうち、今回のペイロードにある対象分は戻す
  const restoreMeIds=new Set((sync.transactions||[])
   .filter(t=>names.has(t.accountName)||names.has(t.subAccountName))
   .map(t=>t.meId));
  data.deletedTxMeIds=(data.deletedTxMeIds||[]).filter(id=>!restoreMeIds.has(id));
  for(const name of names){
-  let a=accByName(name);
-  if(!a){a={id:uid(),name,icon:accIconKeyByName(name),excludeAsset:false,
-   liability:name.includes("カード"),meNames:[name],initialBalance:0,meBalance:null};
-   data.accounts.push(a)}
+  const a=accByName(name); if(!a)continue; // 無ければ作らない
   if(!(a.meNames||[]).includes(name))a.meNames=[...(a.meNames||[]),name];
-  a.balanceOffset=0; // 初期化・CSV取り消しの残高調整を残さずME残高を正とする
+  if(!isUserManagedAccount(a))a.balanceOffset=0; // ME残高を正とする
  }
  data.accountRestores.push(restore.id);
  const r=mergeSyncTxBalances(sync,names); // 対象分だけ再マージ
@@ -1344,15 +1358,10 @@ function mergeSyncTxBalances(sync,onlyNames){
   const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
   const ex=byMe.get(s.meId);
   if(ex){
-   if(!ex.edited){ // 手で直したものは上書きしない
+   if(!ex.edited&&ex.source!=="manual"){ // 手入力・編集済み明細は同期で一切触らない
     ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
     if(cat)ex.categoryId=cat.id; ex.accountId=acc?acc.id:null; ex.accountName=accName;
     ex.subAccountName=s.accountName===NONE_ACC?null:(s.subAccountName||null); ex.memo=s.memo; updated++;
-   }else if(s.accountName===UNSUPPORTED_ACC&&acc&&(!ex.accountId||ex.accountName===UNSUPPORTED_ACC)){
-    // 手修正済みでも、アカウント未設定の「未対応金融機関」明細だけは口座名で紐付け直す
-    ex.accountId=acc.id;ex.accountName=acc.name;ex.subAccountName=s.subAccountName||null;updated++;
-   }else if(!ex.subAccountName&&s.subAccountName){
-    ex.subAccountName=s.subAccountName; // 次回以降の紐付け直し用に口座名だけ控える
    }
   }else{
    data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:s.type,amount:s.amount,
@@ -1369,24 +1378,17 @@ function mergeSyncTxBalances(sync,onlyNames){
   if(onlyNames&&!onlyNames.has(b.name))continue;
   if(b.category==="ポイント・マイル"){pointBalances.push(b);continue}
   if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
-  const a=accByName(b.name)||ensureAccount(b.name); if(!a)continue;
+  const found=accByName(b.name);
+  if(found&&isManualAccount(found))continue; // 手で作った分に残高を流し込まない
+  const a=found||ensureAccount(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
   balSum.set(a.id,cur);
  }
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
- /* ME残高一覧に無くなったアカウント（財布等）の古いME残高を残すとズレるため消す。
-    初期化済み・手入力専用（meNamesなし）は対象外 */
- if((sync.balances||[]).length){
-  const present=new Set((sync.balances||[]).map(b=>b.name));
-  for(const a of data.accounts){
-   if(a.meBalance==null||!(a.meNames||[]).length)continue;
-   if(isSyncExcludedName(a.name))continue;
-   if(![a.name,...(a.meNames||[])].some(n=>present.has(n))){
-    a.meBalance=null;delete a.meBalanceDate;
-   }
-  }
- }
+ /* ME残高一覧に無いアカウントでも古いME残高は消さない。
+    同期でアカウントや残高がなくなったりリセットされたりしないよう、
+    最後に確認できた残高をそのまま残す（安全側） */
  return{added,updated,pointBalances};
 }
 function mergeSync(sync){
@@ -1537,7 +1539,8 @@ async function loadData(){
  if(!Array.isArray(data.fixedTransfers))data.fixedTransfers=[];
  normalizeBudget();
  const purgedUnsupported=purgeUnsupportedAccount();
- data.accounts=(data.accounts||[]).filter(a=>!isDeletedAccount(a.name)&&!(a.meNames||[]).some(isDeletedAccount));
+ // 既にあるアカウントは削除済み記録と重なっていても読み込みで消さない
+ // （手で作り直した分を守る。削除済み記録は同期での復活防止にだけ使う）
  migrateCatIcons();migrateAccIcons();
  if(purgedUnsupported)save(); // 消した状態を保存して次回も復活させない
  await autoSync(true); // 起動・ログイン完了時に自動で取り込む
@@ -1763,7 +1766,7 @@ window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
 /* アカウント一覧から資産非計上を切り替え（保存して純資産・総資産へ即反映） */
 window.toggleAccExclude=(id,on)=>{
  const a=accById(id);if(!a)return;
- a.excludeAsset=!!on;
+ a.excludeAsset=!!on;a.userManaged=true;
  accSwipe.openId=null;
  save();render();
  toast(on?"資産非計上にしました":"資産に計上します");
@@ -2252,7 +2255,7 @@ window.saveAcc=()=>{
  if(dup){toast("同じ名前のアカウントがあるよ");return}
  let a=f.id?accById(f.id):null;
  if(f.id&&!a)return;
- if(!a){a={id:uid(),meNames:[name],meBalance:null};data.accounts.push(a)}
+ if(!a){a={id:uid(),meNames:[],meBalance:null,manual:true};data.accounts.push(a)}
  if(a.name&&a.name!==name){ // 名前変更は固定収支・固定振替のアカウント名にも反映
   const old=a.name;
   for(const fx of data.fixed||[])if(fx.accountName===old)fx.accountName=name;
@@ -2265,6 +2268,7 @@ window.saveAcc=()=>{
  a.icon=P[f.icon]?f.icon:accIconKeyByName(name);
  a.initialBalance=Number(f.initialBalance)||0;
  a.excludeAsset=!!f.excludeAsset;
+ a.userManaged=true; // 手で作った／触った設定は同期で上書きしない
  forgetDeletedAccount(name); // 手動で作り直したら削除済みリストから外す
  accForm=null;accSwipe.openId=null;
  save();closeModal();render();toast("保存しました");
@@ -3018,6 +3022,11 @@ window.saveTx=cont=>{
  }
 };
 window.delTx=id=>{if(!confirm("この明細を削除しますか？"))return;
+ const target=data.transactions.find(t=>t.id===id);
+ if(target&&target.meId){ // 手で消したME明細は同期で復活させない
+  if(!Array.isArray(data.deletedTxMeIds))data.deletedTxMeIds=[];
+  if(!data.deletedTxMeIds.includes(target.meId))
+   data.deletedTxMeIds.push(target.meId)}
  data.transactions=data.transactions.filter(t=>t.id!==id);formState=null;save();closeModal();render()};
 
 /* ---------- fixed form ---------- */
