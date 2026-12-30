@@ -95,8 +95,15 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 /* accounts */
 .big{text-align:center;font-size:34px;font-weight:700;margin-bottom:18px;line-height:1.25}
 .big-sub{text-align:center;color:var(--mut);margin-top:16px;font-size:13px}
-.sum3{display:grid;grid-template-columns:1fr 1fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0}
-.sum3 .v{font-size:19px;font-weight:700;line-height:1.3}.sum3 .l{color:var(--mut);font-size:13px;margin-bottom:3px}
+.sum3{display:grid;grid-template-columns:1fr 1fr 1.25fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0}
+.sum3 .v{font-size:18px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum3 .l{color:var(--mut);font-size:12.5px;margin-bottom:3px;white-space:nowrap}
+.sum3 .tap{cursor:pointer}
+.debit-total{text-align:center;font-size:30px;font-weight:700;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.debit-sub{text-align:center;color:var(--mut);font-size:13px;margin-bottom:8px;font-variant-numeric:tabular-nums}
+.debit-note{color:var(--mut);font-size:12.5px;line-height:1.65;margin:12px 2px 0}
+.debit-row{cursor:default}
+.debit-row .amt{font-size:16px}
 /* analysis */
 .pie-wrap{display:flex;align-items:center;gap:14px;margin:14px 0}
 .legend{font-size:13px;line-height:1.9}
@@ -1465,6 +1472,171 @@ window.accDragStart=(e,id)=>{
  document.addEventListener("pointerup",up);
  document.addEventListener("pointercancel",up);
 };
+/* ---------- 今月の引き落とし額 ----------
+   先月1日〜先月末のクレカ利用分（月末締め・当月26日引き落とし前提）
+   ＋今月の固定支出のうち三井住友銀行引き落とし分だけ。
+   カード払いの固定支出は入れない（先月分は先月のクレカ利用分に含まれ、
+   今月分は来月の引き落としになるため）。他の銀行引き落としの固定支出も入れない。
+   当月に実際に引き落とされた分は差し引いて、残額だけを表示する。
+   月が変われば対象月も自動で切り替わる。 */
+function isCreditCardName(name){
+ const n=String(name||"");
+ if(!n||n.includes("ポイント")||n.includes("残高"))return false;
+ return n.includes("カード")||/olive|amazonマスター/i.test(n);
+}
+function isCreditCardAccount(a){
+ return !!a&&(!!a.liability||isCreditCardName(a.name)||(a.meNames||[]).some(isCreditCardName));
+}
+function txAccountLabel(t){
+ const a=accById(t.accountId);
+ if(a)return a.name;
+ if(t.accountName===UNSUPPORTED_ACC)return t.subAccountName||"";
+ return t.accountName||t.subAccountName||"";
+}
+function cardGroupKey(name){return csvAccGroup(name)}
+function cardGroupLabel(key){
+ return key==="smbccard"?"三井住友カード（Olive・Amazonマスター含む）":key;
+}
+/* カード引き落とし明細なら対象カードのグループキー、不明なら""、違えばnull */
+function cardDebitGroup(t){
+ const src=accById(t.accountId),srcName=src?src.name:txAccountLabel(t);
+ const dst=accById(t.toAccountId);
+ const memo=String(t.memo||""),upper=memo.toUpperCase();
+ const isDebit=t.type==="transfer"||t.excluded||t.meSubcategory==="カード引き落とし";
+ if(!isDebit)return null;
+ if(dst&&isCreditCardAccount(dst))return cardGroupKey(dst.name);
+ if(t.toAccountName&&isCreditCardName(t.toAccountName))return cardGroupKey(t.toAccountName);
+ if(!srcName.includes("銀行"))return null; // 銀行口座からの引き落としだけを数える
+ if(/ペイペイカ|PAYPAYカ|PAYPAYカード/.test(upper))return"PayPayカード";
+ if(memo.includes("楽天カード"))return"楽天カード";
+ if(/三井住友|SMBC|OLIVE|オリーブ|AMAZONマスター|アマゾンマスター/.test(upper))return"smbccard";
+ if(t.meSubcategory==="カード引き落とし"||memo.includes("カード引き落とし"))return"";
+ return null;
+}
+function monthlyDebitSummary(dateOverride){
+ const today=dateOverride||todayStr();
+ const ym=ymOf(today),prevYM=shiftYM(ym,-1);
+ // クレカ分: 先月の利用明細（支出−返金等の収入）。三井住友系は集約して合算
+ const groups=new Map();
+ const groupOf=key=>{
+  if(!groups.has(key))groups.set(key,{key,label:cardGroupLabel(key),total:0,paid:0,remaining:0});
+  return groups.get(key);
+ };
+ groupOf("smbccard"); // 内訳には常に出す
+ for(const t of data.transactions){
+  if(ymOf(t.date)!==prevYM||!isCounted(t))continue;
+  const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+  const sub=t.subAccountName||"";
+  if(!(a?isCreditCardAccount(a):isCreditCardName(name))&&!isCreditCardName(sub))continue;
+  const key=cardGroupKey(isCreditCardName(sub)&&csvAccGroup(sub)==="smbccard"?sub:name);
+  groupOf(key).total+=t.type==="income"?-t.amount:t.amount;
+ }
+ for(const g of groups.values())g.total=Math.max(0,g.total);
+ // 当月のカード引き落とし実績を差し引く（口座・カードが特定できない分は残額のあるカードへ充てる）
+ const cardDebits=[];
+ const unknownDebits=[];
+ for(const t of data.transactions){
+  if(ymOf(t.date)!==ym||t.date>today)continue;
+  const key=cardDebitGroup(t);
+  if(key===null)continue;
+  const src=accById(t.accountId);
+  const rec={date:t.date,amount:t.amount,bank:src?src.name:txAccountLabel(t),key};
+  cardDebits.push(rec);
+  if(key)groupOf(key).paid+=t.amount;else unknownDebits.push(rec);
+ }
+ for(const rec of unknownDebits){
+  let left=rec.amount;
+  const order=[...groups.values()].sort((a,b)=>
+   (a.key==="smbccard"?0:1)-(b.key==="smbccard"?0:1));
+  for(const g of order){
+   if(left<=0)break;
+   const room=Math.max(0,g.total-g.paid),use=Math.min(room,left);
+   g.paid+=use;left-=use;
+  }
+  if(left>0)groupOf("smbccard").paid+=left; // 超過分も引き落とし済みとして見せる
+ }
+ let cardTotal=0,cardPaid=0,cardRemaining=0;
+ for(const g of groups.values()){
+  g.remaining=Math.max(0,g.total-g.paid);
+  cardTotal+=g.total;cardPaid+=g.paid;cardRemaining+=g.remaining;
+ }
+ // 固定支出分: 今月の固定支出のうち三井住友銀行引き落としのみ
+ const smbcBank=accByName("三井住友銀行");
+ const isSmbcBankName=name=>{
+  if(name==="三井住友銀行")return true;
+  const a=accByName(name);
+  return !!(a&&smbcBank&&a.id===smbcBank.id);
+ };
+ let fixedTotal=0,fixedPaid=0,fixedRemaining=0;
+ let excludedCardFixed=0,excludedOtherBankFixed=0,excludedOtherFixed=0;
+ const fixedRows=[];
+ for(const p of plansWithStatus(ym)){
+  if(p.kind==="transfer"||p.type!=="expense")continue;
+  const acc=accByName(p.accountName);
+  if(!isSmbcBankName(p.accountName)){
+   if(acc?isCreditCardAccount(acc):isCreditCardName(p.accountName))excludedCardFixed+=p.amount;
+   else if(String(p.accountName||"").includes("銀行"))excludedOtherBankFixed+=p.amount;
+   else excludedOtherFixed+=p.amount;
+   continue;
+  }
+  const paid=!!(p.matchedTx&&p.matchedTx.date<=today);
+  fixedTotal+=p.amount;
+  if(paid)fixedPaid+=p.matchedTx.amount;else fixedRemaining+=p.amount;
+  fixedRows.push({name:p.memo,date:p.date,amount:p.amount,paid,
+   paidAmount:paid?p.matchedTx.amount:0,paidDate:paid?p.matchedTx.date:null});
+ }
+ fixedRows.sort((a,b)=>a.date<b.date?-1:1);
+ return{ym,prevYM,today,
+  cardGroups:[...groups.values()].filter(g=>g.key==="smbccard"||g.total>0||g.paid>0),
+  cardDebits,cardTotal,cardPaid,cardRemaining,
+  fixedRows,fixedTotal,fixedPaid,fixedRemaining,
+  excludedCardFixed,excludedOtherBankFixed,excludedOtherFixed,
+  total:cardTotal+fixedTotal,paid:cardPaid+fixedPaid,
+  remaining:cardRemaining+fixedRemaining};
+}
+window.openMonthlyDebitDetail=()=>{
+ const s=monthlyDebitSummary();
+ const[y,m]=s.ym.split("-").map(Number);
+ const[py,pm]=s.prevYM.split("-").map(Number);
+ const cardRows=s.cardGroups.map(g=>
+  '<div class="row debit-row"><div class="main"><div class="name">'+esc(g.label)+"</div>"+
+  '<div class="sub">'+py+"年"+pm+"月利用分："+fmt(g.total)+"／引き落とし済み："+fmt(g.paid)+"</div></div>"+
+  '<div class="amt '+(g.remaining>0?"red":"mut")+'">'+fmt(g.remaining)+"</div></div>").join("");
+ const debitRows=s.cardDebits.length?s.cardDebits.map(d=>
+  '<div class="row debit-row"><div class="main"><div class="name">'+esc(d.bank)+"から引き落とし</div>"+
+  '<div class="sub">'+esc(d.date.replace(/-/g,"/"))+"・"+esc(cardGroupLabel(d.key||"smbccard"))+"</div></div>"+
+  '<div class="amt mut">−'+fmt(d.amount)+"</div></div>").join("")
+  :'<div class="empty">今月の引き落としはまだありません</div>';
+ const fixedRows=s.fixedRows.length?s.fixedRows.map(r=>
+  '<div class="row debit-row"><div class="main"><div class="name">'+esc(r.name)+"</div>"+
+  '<div class="sub">三井住友銀行・'+esc(r.date.replace(/-/g,"/"))+"予定"+
+  (r.paid?"／引き落とし済み（"+esc(r.paidDate.replace(/-/g,"/"))+"・"+fmt(r.paidAmount)+"）":"／未引き落とし")+
+  "</div></div>"+
+  '<div class="amt '+(r.paid?"mut":"red")+'">'+fmt(r.paid?0:r.amount)+"</div></div>").join("")
+  :'<div class="empty">三井住友銀行引き落としの固定支出はありません</div>';
+ const excluded=[];
+ if(s.excludedCardFixed>0)excluded.push("カード払いの固定支出 "+fmt(s.excludedCardFixed)+
+  " は入れていません。先月分は先月のクレカ利用分に含まれ、今月分は来月の引き落としになります。");
+ if(s.excludedOtherBankFixed>0)excluded.push("三井住友銀行以外の銀行引き落としの固定支出 "+
+  fmt(s.excludedOtherBankFixed)+" は入れていません。");
+ if(s.excludedOtherFixed>0)excluded.push("銀行引き落とし以外の固定支出 "+
+  fmt(s.excludedOtherFixed)+" は入れていません。");
+ $("#modal").innerHTML='<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">'+
+ '<h2>'+y+"年"+m+"月の引き落とし額</h2>"+
+ '<div class="debit-total">'+fmt(s.remaining)+"</div>"+
+ '<div class="debit-sub">残り（合計 '+fmt(s.total)+" − 引き落とし済み "+fmt(s.paid)+"）</div>"+
+ '<div class="sec">クレカ分（先月利用分・残り '+fmt(s.cardRemaining)+"）</div>"+
+ '<div class="rows">'+cardRows+"</div>"+
+ '<div class="sec">カード引き落とし実績</div><div class="rows">'+debitRows+"</div>"+
+ '<div class="sec">固定支出分（三井住友銀行のみ・残り '+fmt(s.fixedRemaining)+"）</div>"+
+ '<div class="rows">'+fixedRows+"</div>"+
+ '<p class="debit-note">先月1日〜先月末のクレカ利用分と、今月の固定支出のうち'+
+ "三井住友銀行引き落とし分だけを合計しています。実際に引き落とされた分は差し引かれて残額が減ります。"+
+ "来月1日になると、対象は来月分に自動で切り替わります。"+
+ (excluded.length?"<br>"+excluded.join("<br>"):"")+"</p>"+
+ '<button class="btn btn-sub" onclick="closeModal()">閉じる</button>'+
+ "</div></div>";
+};
 function viewAccounts(){
  let assets=0,liab=0;
  const rows=data.accounts.map(a=>{
@@ -1497,7 +1669,9 @@ function viewAccounts(){
  syncBtnHTML()+'<button class="circle" onclick="openAccForm()">＋</button></div>'+
  '<div class="big-sub">純資産</div><div class="big '+signCls(assets-liab)+'">'+fmtAcc(assets-liab)+'</div>'+
  '<div class="sum3"><div><div class="l">総資産</div><div class="v blue">'+fmtAcc(assets)+'</div></div>'+
- '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div></div>'+
+ '<div><div class="l">負債</div><div class="v red">'+fmtAcc(liab)+'</div></div>'+
+ '<div class="tap" onclick="openMonthlyDebitDetail()" role="button" aria-label="今月の引き落とし額の内訳を見る">'+
+ '<div class="l">今月の引き落とし額 ›</div><div class="v">'+fmtAcc(monthlyDebitSummary().remaining)+'</div></div></div>'+
  '<div class="sec">アカウント一覧</div><div class="rows'+(accSort.on?" sorting":"")+'">'+rows+"</div>"+
  (data.lastSync?'<p class="mut" style="font-size:12px">最終同期：'+esc(String(data.lastSync).slice(0,16).replace("T"," "))+"</p>":"");
 }
