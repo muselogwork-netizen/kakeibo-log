@@ -2921,9 +2921,6 @@ function viewAccDetail(){
    '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
     '<div><span class="lb">利用：</span><span class="'+(ur.usage<0?"blue":"red")+'">'+fmtAcc(ur.usage)+'</span></div>'+
     '<div><span class="lb">返済：</span><span class="green">'+fmtAcc(ur.repay)+'</span></div></div>'+
-    '<div class="right">'+
-    '<div><span class="lb">負債：</span><span class="'+debtCls(afterUsage)+'">'+fmtAcc(afterUsage)+'</span></div>'+
-    '<div><span class="lb">負債：</span><span class="'+debtCls(afterRepay)+'">'+fmtAcc(afterRepay)+'</span></div></div>'+
     '<span class="chev">›</span></div>';
    continue;
   }
@@ -2940,7 +2937,6 @@ function viewAccDetail(){
   '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
    '<div><span class="lb">収支：</span><span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+'</span>'+grossNote(tt.shuushi,"shuushi")+'</div>'+
    '<div><span class="lb">振替：</span><span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+'</span>'+grossNote(tt.transfer,"transfer")+'</div></div>'+
-   '<div class="right"><span class="lb">残高：</span><span class="'+signCls(endBal)+'">'+fmtAcc(endBal)+'</span></div>'+
    '<span class="chev">›</span></div>';
  }
  h+='<div class="accd-pad"></div>'+
