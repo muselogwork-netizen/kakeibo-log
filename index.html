@@ -577,7 +577,8 @@ function forgetDeletedAccount(name){if(!Array.isArray(data.deletedAccounts))retu
   d&&d.name!==name&&!(d.meNames||[]).includes(name))}
 /* 直輝が手で作った／設定を触ったアカウントは、同期や一度だけの自動操作で
    消したり名前・アイコン・資産非計上・並び順を上書きしたりしない。
-   manual=手で新規作成（ME明細・残高も流し込まない）、
+   manual=手で新規作成（ME明細は流し込まない。既存アカウントと名前が
+   一致するME残高だけは更新する）、
    userManaged=手で編集・切替した（設定を守る。ME残高の更新自体は従来通り） */
 const isManualAccount=a=>!!(a&&a.manual);
 const isUserManagedAccount=a=>!!(a&&(a.manual||a.userManaged));
@@ -1275,7 +1276,7 @@ function ensurePointAccount(name){
  let a=data.accounts.find(x=>x.pointKey===name)||
   data.accounts.find(x=>x.name===name);
  if(!a)return null;
- if(isManualAccount(a))return null; // 手で作った分には残高を流し込まない
+ // 既にある分は手で作った分（manual）でも残高だけ更新する（設定は触らない）
  if(!a.pointKey)a.pointKey=name;
  if(!a.pointAccount){a.pointAccount=true;
   if(!isUserManagedAccount(a)){a.excludeAsset=true;
@@ -1401,9 +1402,14 @@ function mergeSyncTxBalances(sync,onlyNames){
  for(const b of sync.balances||[]){
   if(onlyNames&&!onlyNames.has(b.name))continue;
   if(b.category==="ポイント・マイル"){pointBalances.push(b);continue}
-  if(isDeletedAccount(b.name)||isSyncExcludedName(b.name))continue;
+  if(isSyncExcludedName(b.name))continue; // 初期化で同期除外した分は戻さない
   const found=accByName(b.name);
-  if(found&&isManualAccount(found))continue; // 手で作った分に残高を流し込まない
+  /* 既にあるアカウントの残高は、手で作った分（manual）でも、
+     削除済み記録と重なっていても更新する。設定（名前・アイコン・
+     資産計上・並び順）は触らない。ここで弾くと残高が古いまま固定され
+     「残高が全く反映されない」になる（2027-01-01 直輝の指摘）。
+     アカウントが無い分は、削除済みなら作らず復活させない */
+  if(!found&&isDeletedAccount(b.name))continue;
   const a=found||ensureAccount(b.name); if(!a)continue;
   const cur=balSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount; if(b.date>cur.date)cur.date=b.date;
