@@ -970,14 +970,19 @@ function applyCsvImport(imp){
 function applyPaypayCsvImport(imp){
  if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
  if(!Array.isArray(data.paypayCsvImports))data.paypayCsvImports=[];
- if(data.paypayCsvImports.includes(imp.id))return null; // 適用済み
+ if(data.paypayCsvImports.includes(imp.id)){
+  // 適用済みでも明細が入っていない場合は再取り込みする
+  // （保存失敗・旧版キャッシュ等で適用記録だけ残った場合の救済。
+  //  csvUuidで重複は防ぐので二重にはならない）
+  const present=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+  const have=imp.transactions.filter(t=>t.csvUuid&&present.has(t.csvUuid)).length;
+  if(have>0)return null; // 明細が入っている分は適用済みとして触らない
+ }
  const targetNames=["PayPayカード","PayPay残高","PayPayポイント"];
  const specs=(imp.accounts||[]).filter(s=>targetNames.includes(s.name));
  if(!specs.length)return null;
- const{importBackup:_ib,resetBackup:_rb,deleteBackup:_db,dedupeBackup:_dd,
-  csvRemoveBackup:_cb,paypayCsvImportBackup:_pb,...snapshot}=data;
- data.paypayCsvImportBackup={importId:imp.id,at:new Date().toISOString(),
-  data:JSON.parse(JSON.stringify(snapshot))};
+ // 全体スナップショットは保存容量を圧迫して保存失敗の原因になるため控えない
+ data.paypayCsvImportBackup={importId:imp.id,at:new Date().toISOString()};
  const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
  const createdAccounts=[];
  const accs=new Map();
@@ -1045,7 +1050,7 @@ function applyPaypayCsvImport(imp){
  const mismatched=data.accounts.filter(a=>
   accBalance(a)!==(before.has(a.id)?before.get(a.id):0)).map(a=>a.name);
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
- data.paypayCsvImports.push(imp.id);
+ if(!data.paypayCsvImports.includes(imp.id))data.paypayCsvImports.push(imp.id);
  const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
   importedByAccount,createdAccounts,addedCategories:[...new Set(addedCategories)],
   balanceMatched:mismatched.length===0,mismatched};
@@ -1530,7 +1535,12 @@ function mergeSyncTxBalances(sync,onlyNames){
 }
 function mergeSync(sync){
  purgeUnsupportedAccount();
- const first=mergeSyncTxBalances(sync,null);
+ // 一部処理で例外が出ても同期全体を止めない。止まると保存も描画もされず
+ // 「何も反映されない」になるため、各処理を個別に守る
+ const safe=(label,fn,fallback)=>{try{return fn()}catch(e){
+  console.warn("mergeSync",label,e&&e.message);return fallback}};
+ const first=safe("txBalances",()=>mergeSyncTxBalances(sync,null),
+  {added:0,updated:0,pointBalances:[]});
  let added=first.added,updated=first.updated;
  const pointBalances=first.pointBalances;
  /* 残高履歴（銀行・カード）: MEコネクタは振替明細を返さないため、銀行からの
@@ -1545,14 +1555,14 @@ function mergeSync(sync){
  }
  data.lastSync=sync.generatedAt||new Date().toISOString();
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
- const csv=applyCsvImport(sync.csvImport); // MEマージ後に一度だけ
- const reset=applyAccountReset(sync.accountReset); // CSV取り込み後に初期化を一度だけ
- const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
- const dedupe=applyCsvDedupe(sync.csvDedupe); // CSV二重計上の解消を一度だけ
- const remove=applyCsvRemove(sync.csvRemove); // CSV取り込みの取り消しを一度だけ
- const restore=applyAccountRestore(sync.accountRestore,sync); // 同期除外の解除を一度だけ
+ const csv=safe("csvImport",()=>applyCsvImport(sync.csvImport),null);
+ const reset=safe("accountReset",()=>applyAccountReset(sync.accountReset),null);
+ const del=safe("accountDelete",()=>applyAccountDelete(sync.accountDelete),null);
+ const dedupe=safe("csvDedupe",()=>applyCsvDedupe(sync.csvDedupe),null);
+ const remove=safe("csvRemove",()=>applyCsvRemove(sync.csvRemove),null);
+ const restore=safe("accountRestore",()=>applyAccountRestore(sync.accountRestore,sync),null);
  if(restore){added+=restore.added;updated+=restore.updated}
- const paypayCsv=applyPaypayCsvImport(sync.paypayCsvImport); // PayPay系CSV全期間を一度だけ（取り消し後）
+ const paypayCsv=safe("paypayCsvImport",()=>applyPaypayCsvImport(sync.paypayCsvImport),null);
  // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
  // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
  const pointSum=new Map();
@@ -1563,21 +1573,28 @@ function mergeSync(sync){
  let dRestored=false;
  for(const b of sortedPoints){
   if(!dRestored&&pointOrder[pointAccName(b.name)]>0){
-   restoreDPointAccount();dRestored=true} // MEに無いdポイントも前の状態で残す
+   safe("dPoint",()=>restoreDPointAccount(),null);dRestored=true} // MEに無いdポイントも前の状態で残す
   const a=ensurePointAccount(pointAccName(b.name));if(!a)continue;
   const cur=pointSum.get(a.id)||{sum:0,date:b.date};
   cur.sum+=b.amount;if(b.date>cur.date)cur.date=b.date;
   pointSum.set(a.id,cur);
  }
- if(!dRestored)restoreDPointAccount();
+ if(!dRestored)safe("dPoint",()=>restoreDPointAccount(),null);
  for(const[id,v]of pointSum){const a=accById(id);
   a.meBalance=v.sum;a.meBalanceDate=v.date}
  // カード引き落とし振替明細: Web明細照合の金額修正を取り込み、
  // 推定・実績から振替明細を自動生成／更新する（手修正・手削除は尊重）
- const debitCorrected=applyCardDebitCorrections(sync);
- const webTransfers=applyWebTransfers(sync); // Web確認済み振替（投信積立等）
- const fixedTransferSeed=applyFixedTransferSeed(sync); // 固定振替の一度だけ登録
- const debitTransfers=ensureCardDebitTransfers();
+ const debitCorrected=safe("cardDebitCorrections",()=>applyCardDebitCorrections(sync),null);
+ const webTransfers=safe("webTransfers",()=>applyWebTransfers(sync),null);
+ const fixedTransferSeed=safe("fixedTransferSeed",()=>applyFixedTransferSeed(sync),null);
+ const debitTransfers=safe("cardDebitTransfers",()=>ensureCardDebitTransfers(),null);
+ // 内部バックアップの全体スナップショットはデータ容量を数MBに膨らませ、
+ // localStorage／クラウド保存の失敗で同期結果が次回起動時に消える原因になる。
+ // 明細・アカウント自体は触らず、スナップショット本体だけ落とす
+ for(const k of Object.keys(data)){
+  if(k.endsWith("Backup")&&data[k]&&typeof data[k]==="object"&&data[k].data)
+   data[k]={...data[k],data:undefined,pruned:true};
+ }
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,paypayCsv,
   debitCorrected,webTransfers,fixedTransferSeed,debitTransfers};
 }
