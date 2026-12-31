@@ -1810,13 +1810,13 @@ function accBalance(a){
 }
 let accSort={on:false};
 window.toggleAccSort=()=>{accSort.on=!accSort.on;render()};
-/* アカウント一覧から資産非計上を切り替え（保存して純資産・総資産へ即反映） */
+/* アカウント一覧から資産計上を切り替え（オン=計上、オフ=非計上。保存して純資産・総資産へ即反映） */
 window.toggleAccExclude=(id,on)=>{
  const a=accById(id);if(!a)return;
- a.excludeAsset=!!on;a.userManaged=true;
+ a.excludeAsset=!on;a.userManaged=true;
  accSwipe.openId=null;
  save();render();
- toast(on?"資産非計上にしました":"資産に計上します");
+ toast(on?"資産に計上します":"資産非計上にしました");
 };
 window.accRowTap=id=>{
  if(accSort.on)return; // 並べ替え中は右の≡ドラッグのみ
@@ -2615,11 +2615,11 @@ function viewAccounts(){
   (accSort.on?"":' onpointerdown="accSwipeStart(event,\''+a.id+'\')"')+
   '><div class="ic">'+accIcon(a)+'</div>'+
   '<div class="main acc-main">'+
-  '<label class="switch acc-ex-switch" title="資産非計上" onclick="event.stopPropagation()" onpointerdown="event.stopPropagation()">'+
-  '<input type="checkbox" aria-label="'+esc(a.name)+'を資産非計上にする"'+(a.excludeAsset?" checked":"")+
+  '<label class="switch acc-ex-switch" title="資産計上" onclick="event.stopPropagation()" onpointerdown="event.stopPropagation()">'+
+  '<input type="checkbox" aria-label="'+esc(a.name)+'を資産計上する"'+(!a.excludeAsset?" checked":"")+
   ' onchange="toggleAccExclude(\''+a.id+'\',this.checked)"><span class="tr"></span></label>'+
   '<div class="acc-name-wrap"><div class="name">'+esc(a.name)+"</div>"+
-  '<div class="sub">JPY'+(a.excludeAsset?'<span class="tag">資産非計上</span>':"")+"</div></div></div>"+
+  '<div class="sub">JPY</div></div></div>'+
   '<div class="amt '+signCls(bal)+'">'+fmtAcc(bal)+"</div>"+
   (accSort.on
    ?'<div class="drag-handle" aria-label="ドラッグして並べ替え" onpointerdown="accDragStart(event,\''+a.id+'\')">'
@@ -2664,7 +2664,7 @@ function readAccFormInputs(){
  const n=$("#accName"),i=$("#accInit"),x=$("#accEx");
  if(n)accForm.name=n.value;
  if(i)accForm.initialBalance=Number(i.value)||0;
- if(x)accForm.excludeAsset=!!x.checked;
+ if(x)accForm.excludeAsset=!x.checked; // 資産計上スイッチ：オン=計上（excludeAsset=false）
  const ty=$("#accType");if(ty)accForm.accountType=ty.value;
  const pa=$("#accPayAcc");if(pa)accForm.paymentAccountId=pa.value||null;
  const cd=$("#accClosing");if(cd)accForm.closingDay=cd.value==="end"?"end":Number(cd.value);
@@ -2724,8 +2724,8 @@ function renderAccForm(){
  '<input id="accName" type="text" placeholder="名称" value="'+esc(f.name)+'"></div>'+
  '<div class="acc-form-row"><span class="lb">初期残高</span>'+
  '<input id="accInit" type="number" inputmode="numeric" value="'+(f.initialBalance||0)+'"></div>'+
- '<div class="acc-form-row"><span class="lb">資産非計上</span>'+
- '<label class="switch"><input type="checkbox" id="accEx"'+(f.excludeAsset?" checked":"")+'><span class="tr"></span></label></div>'+
+ '<div class="acc-form-row"><span class="lb">資産計上</span>'+
+ '<label class="switch"><input type="checkbox" id="accEx"'+(!f.excludeAsset?" checked":"")+'><span class="tr"></span></label></div>'+
  '<div class="acc-form-row"><span class="lb">タイプ</span>'+
  '<select id="accType" onchange="setAccFormType(this.value)">'+
  '<option value="normal"'+(f.accountType!=="credit"?" selected":"")+'>通常</option>'+
