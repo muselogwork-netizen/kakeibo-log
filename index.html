@@ -2889,47 +2889,28 @@ function accPeriods(a,mode){
 function viewAccDetail(){
  const a=accById(accDetailId);
  if(!a){view="accounts";return viewAccounts()}
- const bal=accBalance(a),tot=accTotals(a,accTxList(a)),init=accInitial(a);
+ const bal=accBalance(a);
  const mode=accDetailMode;
- /* クレカだけ毎日家計簿の形: 金額（赤）＋「負債」、初期負債／収支／振替
-    （数字上・ラベル下）、月ごとに利用／返済とその後の負債。
+ /* クレカだけ毎日家計簿の形: 金額（赤）＋「負債」、月ごとに利用／返済。
     通常アカウントは従来通り残高表示 */
  const isCredit=isCreditCardAccount(a);
  const debt=-bal;
- const urTotal=isCredit?cardUsageRepayTotals(a,accTxList(a)):{usage:0,repay:0};
- const initDebt=debt-urTotal.usage+urTotal.repay;
  let h='<div class="accd-top"><button class="accd-back" onclick="backToAccounts()" aria-label="戻る">‹</button>'+
  '<div class="ttl">'+esc(a.name)+'</div>'+
  syncBtnHTML()+'<button class="accd-edit" onclick="openAccForm(\''+a.id+'\')">編集</button></div>';
  if(isCredit){
   h+='<div class="big big-debt '+debtCls(debt)+'">'+fmtAcc(debt)+'</div>'+
-  '<div class="big-sub big-sub-debt">負債</div>'+
-  '<div class="sum3 numtop">'+
-   '<div><div class="v '+debtCls(initDebt)+'">'+fmtAcc(initDebt)+'</div><div class="l">初期負債</div></div>'+
-   '<div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div><div class="l">収支</div></div>'+
-   '<div><div class="v '+(tot.transfer<0?"red":"green")+'">'+fmtAcc(tot.transfer)+'</div><div class="l">振替</div></div></div>';
+  '<div class="big-sub big-sub-debt">負債</div>';
  }else{
-  h+='<div class="big-sub">残高</div><div class="big '+signCls(bal)+'">'+fmtAcc(bal)+'</div>'+
-  '<div class="sum3">'+
-   '<div><div class="l">初期残高</div><div class="v '+signCls(init)+'">'+fmtAcc(init)+'</div></div>'+
-   '<div><div class="l">収支</div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div></div>'+
-   '<div><div class="l">振替</div><div class="v '+signCls(tot.transfer)+'">'+fmtAcc(tot.transfer)+'</div></div></div>';
+  h+='<div class="big-sub">残高</div><div class="big '+signCls(bal)+'">'+fmtAcc(bal)+'</div>';
  }
  for(const k of accPeriods(a,mode)){
   const txs=accTxList(a).filter(t=>t.date.slice(0,k.length)===k);
-  const tt=accTotals(a,txs),endBal=accBalanceAt(a,k);
+  const tt=accTotals(a,txs);
   const label=mode==="month"?k.replace("-","年")+"月":k+"年";
   const tap=mode==="month"?"openAccMonth('"+k+"')":"setAccDetailMode('month')";
   if(isCredit){
-   /* 利用後の負債=期首負債＋その期間の利用、返済後の負債=そこから
-      その期間の返済を引いた期末負債（例: 楽天カード12月は期首¥100,000
-      ＋利用¥100,000=¥200,000、返済¥100,000で期末¥100,000） */
    const ur=cardUsageRepayTotals(a,txs);
-   const before=cardUsageRepayTotals(a,
-    accTxList(a).filter(t=>t.date.slice(0,k.length)<k));
-   const startDebt=initDebt+before.usage-before.repay;
-   const afterUsage=startDebt+ur.usage;
-   const afterRepay=afterUsage-ur.repay;
    h+='<div class="accd-period">'+label+'</div>'+
    '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
     '<div><span class="lb">利用：</span><span class="'+(ur.usage<0?"blue":"red")+'">'+fmtAcc(ur.usage)+'</span></div>'+
