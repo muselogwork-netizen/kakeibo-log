@@ -1418,6 +1418,20 @@ function mergeSyncTxBalances(sync,onlyNames){
   balSum.set(a.id,cur);
  }
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
+ /* ME Webで確認した残高（財布・現金等、連携に来ない分）の取り込み。
+    既にあるアカウントだけに反映し、アカウントは作らない・消さない */
+ for(const b of sync.webBalances||[]){
+  const a=accByName(b.name);if(!a)continue;
+  a.meBalance=b.amount;a.meBalanceDate=b.date||a.meBalanceDate;a.balanceOffset=0;
+ }
+ /* 財布・現金等で古いME残高0が初期残高を潰している場合は外す
+    （同期残高に含まれていない分だけ。設定・明細は触らない） */
+ for(const a of data.accounts){
+  if(["財布","現金","チップ","日払い"].includes(a.name)&&
+     !balSum.has(a.id)&&a.meBalance===0&&a.initialBalance){
+   a.meBalance=null;delete a.meBalanceDate;
+  }
+ }
  /* ME残高一覧に無いアカウントでも古いME残高は消さない。
     同期でアカウントや残高がなくなったりリセットされたりしないよう、
     最後に確認できた残高をそのまま残す（安全側） */
@@ -1811,7 +1825,12 @@ function accBalance(a){
   .reduce((s,t)=>s+txBalanceDelta(t,a),0);
  // balanceOffset: CSV取り込み等で過去明細を入れた時に、現在の残高が
  // 取り込み前と変わらないよう差し引きする調整額（初期残高の調整に相当）
- if(a.meBalance!=null)return a.meBalance+manual+(a.balanceOffset||0);
+ /* 財布・現金等の手入力現金アカウントはME連携の残高一覧に来ない。
+    古いME残高0が残っていると初期残高を入れても無視されて0円表示に
+    なるため、その場合は初期残高＋明細で数える（2027-01-01 直輝の指摘） */
+ const cashLike=["財布","現金","チップ","日払い"].includes(a.name);
+ if(a.meBalance!=null&&!(cashLike&&a.meBalance===0&&a.initialBalance))
+  return a.meBalance+manual+(a.balanceOffset||0);
  const all=data.transactions
   .reduce((s,t)=>s+txBalanceDelta(t,a),0);
  return (a.initialBalance||0)+all+(a.balanceOffset||0);
@@ -2793,6 +2812,11 @@ window.saveAcc=()=>{
  a.name=name;
  a.icon=P[f.icon]?f.icon:accIconKeyByName(name);
  a.initialBalance=Number(f.initialBalance)||0;
+ /* 財布・現金等の手入力現金は初期残高の手編集を正とし、古いME残高0で
+    潰れないよう外す（銀行・カードのME残高は従来通り上書きしない） */
+ if(["財布","現金","チップ","日払い"].includes(name)&&a.meBalance!=null){
+  a.meBalance=null;delete a.meBalanceDate;
+ }
  a.excludeAsset=!!f.excludeAsset;
  a.accountType=f.accountType==="credit"?"credit":"normal";
  if(a.accountType==="credit"){
