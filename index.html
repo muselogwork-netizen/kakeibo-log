@@ -961,6 +961,97 @@ function applyCsvImport(imp){
  data.csvImportResult=result;
  return result;
 }
+/* 毎日家計簿CSVのPayPay系3アカウント分だけの一度だけ取り込み
+   （2027-01-01 直輝の指示）。以前のCSV取り込み取り消しとは別扱いで、
+   PayPayカード・PayPay残高・PayPayポイントの全期間だけを入れる。
+   無いアカウントは作る（PayPayポイントは資産計上オフ）。
+   既存アカウントの残高は取り込み前と変えず、新規アカウントは
+   チャージ等の相手側明細がCSVに無いため最終残高0に合わせる。 */
+function applyPaypayCsvImport(imp){
+ if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
+ if(!Array.isArray(data.paypayCsvImports))data.paypayCsvImports=[];
+ if(data.paypayCsvImports.includes(imp.id))return null; // 適用済み
+ const targetNames=["PayPayカード","PayPay残高","PayPayポイント"];
+ const specs=(imp.accounts||[]).filter(s=>targetNames.includes(s.name));
+ if(!specs.length)return null;
+ const{importBackup:_ib,resetBackup:_rb,deleteBackup:_db,dedupeBackup:_dd,
+  csvRemoveBackup:_cb,paypayCsvImportBackup:_pb,...snapshot}=data;
+ data.paypayCsvImportBackup={importId:imp.id,at:new Date().toISOString(),
+  data:JSON.parse(JSON.stringify(snapshot))};
+ const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ const createdAccounts=[];
+ const accs=new Map();
+ for(const spec of specs){
+  // 明示指示のため、削除済み・CSV除外・同期除外の記録はこの3件だけ外す
+  forgetDeletedAccount(spec.name);
+  data.csvExcludedAccounts=(data.csvExcludedAccounts||[]).filter(n=>n!==spec.name);
+  data.syncExcludedAccounts=(data.syncExcludedAccounts||[]).filter(d=>
+   typeof d==="string"?d!==spec.name:
+   d&&d.name!==spec.name&&!(d.meNames||[]).includes(spec.name));
+  let a=accByName(spec.name);
+  if(!a){
+   a={id:uid(),name:spec.name,icon:spec.icon||"wallet",
+    excludeAsset:!!spec.excludeAsset,liability:!!spec.liability,
+    accountType:spec.accountType||undefined,meNames:[spec.name],
+    initialBalance:0,meBalance:null,balanceOffset:0,userManaged:true};
+   data.accounts.push(a);createdAccounts.push(spec.name);
+  }
+  accs.set(spec.name,a);
+ }
+ const addedCategories=[];
+ const ensureCat=(name,type)=>{
+  let c=catByName(name,type);
+  if(!c){c={id:"cat_"+(type==="income"?"i_":"e_")+name,name,
+    icon:CSV_CAT_ICONS[name]||CAT_ICON_BY_NAME[name]||"tag"};
+   data.categories[type==="income"?"income":"expense"].push(c);
+   addedCategories.push(name);}
+  return c;
+ };
+ const existing=new Map();
+ for(const t of data.transactions){
+  if(t.type==="transfer"||t.excluded)continue;
+  const acc=accById(t.accountId);
+  const name=acc?acc.name:(t.accountName||"");
+  if(!targetNames.includes(name))continue;
+  const k=t.date+"|"+t.type+"|"+t.amount+"|"+name;
+  existing.set(k,(existing.get(k)||0)+1);
+ }
+ const seenUuid=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+ let imported=0,duplicates=0;
+ const importedByAccount={};
+ for(const s of imp.transactions){
+  if(!targetNames.includes(s.accountName))continue;
+  if(s.csvUuid&&seenUuid.has(s.csvUuid)){duplicates++;continue}
+  const key=s.date+"|"+s.type+"|"+s.amount+"|"+s.accountName;
+  if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
+  const acc=accs.get(s.accountName);if(!acc)continue;
+  const cat=ensureCat(s.categoryName||"未分類",s.type);
+  data.transactions.push({id:"csv_"+(s.csvUuid||uid()),csvUuid:s.csvUuid||null,
+   date:s.date,type:s.type,amount:s.amount,categoryId:cat.id,categoryName:cat.name,
+   accountId:acc.id,accountName:acc.name,memo:s.memo||"",
+   source:"csv",excluded:false,edited:false});
+  if(s.csvUuid)seenUuid.add(s.csvUuid);
+  imported++;importedByAccount[s.accountName]=(importedByAccount[s.accountName]||0)+1;
+ }
+ // 既存アカウントは取り込み前の残高へ戻し、新規アカウントは0に合わせる
+ for(const a of data.accounts){
+  const target=before.has(a.id)?before.get(a.id):0;
+  const delta=accBalance(a)-target;
+  if(delta!==0){
+   if(a.meBalance!=null)a.balanceOffset=(a.balanceOffset||0)-delta;
+   else a.initialBalance=(a.initialBalance||0)-delta;
+  }
+ }
+ const mismatched=data.accounts.filter(a=>
+  accBalance(a)!==(before.has(a.id)?before.get(a.id):0)).map(a=>a.name);
+ data.transactions.sort((a,b)=>a.date<b.date?-1:1);
+ data.paypayCsvImports.push(imp.id);
+ const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
+  importedByAccount,createdAccounts,addedCategories:[...new Set(addedCategories)],
+  balanceMatched:mismatched.length===0,mismatched};
+ data.paypayCsvImportResult=result;
+ return result;
+}
 /* アカウント明細の初期化（同期ペイロードの accountReset、一度だけ適用）。
    対象アカウントの明細を全て削除して残高を0にし、アカウント自体は残す。
    振替で相手側アカウントがある明細は、相手の残高を変えないよう
@@ -1459,8 +1550,9 @@ function mergeSync(sync){
  const del=applyAccountDelete(sync.accountDelete); // 初期化後にアカウント削除を一度だけ
  const dedupe=applyCsvDedupe(sync.csvDedupe); // CSV二重計上の解消を一度だけ
  const remove=applyCsvRemove(sync.csvRemove); // CSV取り込みの取り消しを一度だけ
- const restore=applyAccountRestore(sync.accountRestore,sync); // 同期除外の解除を一度だけ（最後に）
+ const restore=applyAccountRestore(sync.accountRestore,sync); // 同期除外の解除を一度だけ
  if(restore){added+=restore.added;updated+=restore.updated}
+ const paypayCsv=applyPaypayCsvImport(sync.paypayCsvImport); // PayPay系CSV全期間を一度だけ（取り消し後）
  // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
  // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
  const pointSum=new Map();
@@ -1486,7 +1578,7 @@ function mergeSync(sync){
  const webTransfers=applyWebTransfers(sync); // Web確認済み振替（投信積立等）
  const fixedTransferSeed=applyFixedTransferSeed(sync); // 固定振替の一度だけ登録
  const debitTransfers=ensureCardDebitTransfers();
- return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,
+ return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,paypayCsv,
   debitCorrected,webTransfers,fixedTransferSeed,debitTransfers};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
@@ -1523,6 +1615,7 @@ window.tapSync=async()=>{
   else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
@@ -1555,6 +1648,7 @@ async function autoSync(force){
   else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
+  else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
   showSyncInd("同期しました",1400);
@@ -3291,6 +3385,9 @@ function viewSettings(){
  (data.csvRemoveResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">毎日家計簿CSV取り込みの取り消し：'+
   data.csvRemoveResult.removedTx+'件削除（残高'+
   (data.csvRemoveResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
+ (data.paypayCsvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">PayPay CSV取り込み：'+
+  data.paypayCsvImportResult.imported+'件（重複除外'+data.paypayCsvImportResult.duplicates+'件・残高'+
+  (data.paypayCsvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
  (data.accountDeleteResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント削除：'+
   esc((data.accountDeleteResult.removed||[]).join("・")||"対象なし")+
   '（明細は三井住友カードへ移動・他アカウント残高'+
