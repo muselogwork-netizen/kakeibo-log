@@ -1313,13 +1313,15 @@ function applyAccountRestore(restore,sync){
  if(!restore||!restore.id||!Array.isArray(restore.accounts))return null;
  if(!Array.isArray(data.accountRestores))data.accountRestores=[];
  if(data.accountRestores.includes(restore.id))return null; // 適用済み
- // 手で削除した分（削除済み記録あり）と手で作った分は対象外。
- // アカウントを作ったり削除済み記録を消したりはしない
+ // 手で削除した分（削除済み記録あり）は対象外。
+ // アカウントを作ったり削除済み記録を消したりはしない。
+ // 手で作った分（manual）でも、直輝が反映を指示したアカウントは対象にする
+ // （manualのままだとME明細・残高が一切入らず「反映されてない」になる）
  const names=new Set(restore.accounts.filter(name=>{
   const a=accByName(name);
-  return a&&!isManualAccount(a)&&!isDeletedAccount(name)&&
+  return a&&!isDeletedAccount(name)&&
    !(a.meNames||[]).some(isDeletedAccount)}));
- if(!names.size){data.accountRestores.push(restore.id);return null}
+ if(!names.size)return null; // 対象が無ければ適用済みにしない（後で作られたら反映する）
  data.syncExcludedAccounts=(data.syncExcludedAccounts||[]).filter(d=>
   !(typeof d==="string"?names.has(d):d&&(names.has(d.name)||
    (d.meNames||[]).some(n=>names.has(n)))));
@@ -1332,7 +1334,11 @@ function applyAccountRestore(restore,sync){
  for(const name of names){
   const a=accByName(name); if(!a)continue; // 無ければ作らない
   if(!(a.meNames||[]).includes(name))a.meNames=[...(a.meNames||[]),name];
-  if(!isUserManagedAccount(a))a.balanceOffset=0; // ME残高を正とする
+  /* 手で作った分は、設定（名前・アイコン・資産非計上）は守ったまま
+     同期対象に戻す（manualを外しuserManagedにする）。そうしないと
+     以後の毎時同期でもME明細・残高が入らない */
+  if(a.manual){a.manual=false;a.userManaged=true;a.balanceOffset=0}
+  else if(!isUserManagedAccount(a))a.balanceOffset=0; // ME残高を正とする
  }
  data.accountRestores.push(restore.id);
  const r=mergeSyncTxBalances(sync,names); // 対象分だけ再マージ
@@ -2316,7 +2322,9 @@ function applyWebTransfers(sync){
   if((e.fromAccountName&&!fromAcc)||(e.toAccountName&&!toAcc))continue;
   if(!fromAcc&&!toAcc)continue;
   if(fromAcc&&toAcc&&fromAcc.id===toAcc.id)continue;
-  if((fromAcc&&isManualAccount(fromAcc))||(toAcc&&isManualAccount(toAcc)))continue;
+  /* Web確認済み振替は直輝が反映を指示した分なので、手で作ったアカウント
+     （manual）でも取り込む。manual判定で弾くと楽天カード分が一切入らない
+     （2026-12-31「楽天カードが反映されてない」）。アカウント設定自体は触らない */
   const amount=Number(e.amount);
   /* 同日・同額・同経路の別明細（投信の同額2件等）や、同じ引き落とし月の
      3件（三井住友カード分）を1件に潰さない。既に別のwebTransferKeyが
