@@ -1443,9 +1443,10 @@ function mergeSync(sync){
  // 推定・実績から振替明細を自動生成／更新する（手修正・手削除は尊重）
  const debitCorrected=applyCardDebitCorrections(sync);
  const webTransfers=applyWebTransfers(sync); // Web確認済み振替（投信積立等）
+ const fixedTransferSeed=applyFixedTransferSeed(sync); // 固定振替の一度だけ登録
  const debitTransfers=ensureCardDebitTransfers();
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,
-  debitCorrected,webTransfers,debitTransfers};
+  debitCorrected,webTransfers,fixedTransferSeed,debitTransfers};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -2365,6 +2366,42 @@ function applyWebTransfers(sync){
  }
  if(created||updated)data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  return{created,updated};
+}
+/* 固定振替の一度だけ登録（同期ペイロードの fixedTransferSeed）。
+   sync.pyが private/fixed-transfer-seed.json から引き継ぐ。
+   適用済みIDで再実行せず、同じ振替元→振替先・同額・同日の固定振替が
+   既にあれば二重に作らない。アカウントは作らない・消さない。
+   実績明細（Web取り込みの投信積立等）とは matchFixedTransfer で
+   照合され、予定と実績が重複表示にならない */
+function applyFixedTransferSeed(sync){
+ const seed=sync&&sync.fixedTransferSeed;
+ if(!seed||!seed.id||!Array.isArray(seed.transfers))return{created:0};
+ if(!Array.isArray(data.fixedTransferSeeds))data.fixedTransferSeeds=[];
+ if(data.fixedTransferSeeds.includes(seed.id))return{created:0};
+ if(!Array.isArray(data.fixedTransfers))data.fixedTransfers=[];
+ let created=0;
+ for(const e of seed.transfers){
+  if(!e||!e.name||!(Number(e.amount)>0)||!e.fromAccountName||!e.toAccountName)continue;
+  const fromAcc=accByName(e.fromAccountName),toAcc=accByName(e.toAccountName);
+  if(!fromAcc||!toAcc||fromAcc.id===toAcc.id)continue; // アカウントは作らない
+  const day=e.day==="end"?"end":(Number(e.day)||1);
+  const exists=data.fixedTransfers.some(f=>
+   f.fromAccountName===fromAcc.name&&f.toAccountName===toAcc.name&&
+   Number(f.amount)===Number(e.amount)&&
+   (f.group==="none"?false:(f.day==="end"?"end":Number(f.day))===day));
+  if(exists)continue; // 既にあれば二重に作らない
+  data.fixedTransfers.push({id:e.id||("ft_seed_"+seed.id+"_"+created),
+   kind:"transfer",type:"transfer",name:e.name,amount:Number(e.amount),
+   fromAccountName:fromAcc.name,toAccountName:toAcc.name,
+   icon:P[e.icon]?e.icon:"repay",group:"monthly",day,
+   date:null,startDate:/^\d{4}-\d{2}-\d{2}$/.test(e.startDate||"")?e.startDate:null,
+   countEnabled:false,count:null,endDate:null,
+   weekendShift:["before","after"].includes(e.weekendShift)?e.weekendShift:"none",
+   overrides:{}});
+  created++;
+ }
+ data.fixedTransferSeeds.push(seed.id);
+ return{created};
 }
 function ensureCardDebitTransfers(){
  const today=todayStr(),curYM=ymOf(today);
