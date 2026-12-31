@@ -97,7 +97,7 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 .big-sub{text-align:center;color:var(--mut);margin-top:16px;font-size:12.5px}
 .sum3{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 0}
 .sum3>div+div{border-left:1px solid var(--line)}
-.sum3 .v{font-size:16px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sum3 .v{font-size:clamp(12px,4.2vw,16px);font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums;white-space:nowrap}
 .sum3 .l{color:var(--mut);font-size:11.5px;margin-bottom:2px;white-space:nowrap}
 /* 今月の引き落とし額は3列目（ラベルは総資産と同じグレー、数字は緑） */
 .sum3 .debit-col{cursor:pointer}
@@ -276,11 +276,6 @@ img,svg,table{max-width:100%}
 .row.dragging{position:relative;z-index:5;background:var(--card2);box-shadow:0 6px 18px rgba(0,0,0,.55);border-radius:12px;cursor:grabbing}
 .row.dragging .drag-handle{cursor:grabbing;color:#fff}
 .accd-edit{height:44px;border-radius:999px;background:rgba(44,44,46,.72);padding:0 20px;font-weight:600;font-size:14px;flex:none}
-.accd-bal{text-align:center;font-size:38px;font-weight:700;line-height:1.25;font-variant-numeric:tabular-nums}
-.accd-bal-lb{text-align:center;color:var(--mut);font-size:13px;margin:2px 0 20px}
-.accd-sum3{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 0;margin-bottom:8px}
-.accd-sum3 .v{font-size:19px;font-weight:700;line-height:1.3;font-variant-numeric:tabular-nums}
-.accd-sum3 .l{color:var(--mut);font-size:13px;margin-top:3px}
 .accd-period{color:var(--mut);font-weight:600;font-size:15px;margin:20px 2px 8px}
 .accd-prow{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;cursor:pointer}
 .accd-prow .left{font-size:15px;line-height:1.65;font-variant-numeric:tabular-nums}
@@ -2848,11 +2843,11 @@ function viewAccDetail(){
  let h='<div class="accd-top"><button class="accd-back" onclick="backToAccounts()" aria-label="戻る">‹</button>'+
  '<div class="ttl">'+esc(a.name)+'</div>'+
  syncBtnHTML()+'<button class="accd-edit" onclick="openAccForm(\''+a.id+'\')">編集</button></div>'+
- '<div class="accd-bal '+signCls(bal)+'">'+fmtAcc(bal)+'</div><div class="accd-bal-lb">残高</div>'+
- '<div class="accd-sum3">'+
-  '<div><div class="v '+signCls(init)+'">'+fmtAcc(init)+'</div><div class="l">初期残高</div></div>'+
-  '<div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div><div class="l">収支</div></div>'+
-  '<div><div class="v '+signCls(tot.transfer)+'">'+fmtAcc(tot.transfer)+'</div><div class="l">振替</div></div></div>';
+ '<div class="big-sub">残高</div><div class="big '+signCls(bal)+'">'+fmtAcc(bal)+'</div>'+
+ '<div class="sum3">'+
+  '<div><div class="l">初期残高</div><div class="v '+signCls(init)+'">'+fmtAcc(init)+'</div></div>'+
+  '<div><div class="l">収支</div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div></div>'+
+  '<div><div class="l">振替</div><div class="v '+signCls(tot.transfer)+'">'+fmtAcc(tot.transfer)+'</div></div></div>';
  for(const k of accPeriods(a,mode)){
   const txs=accTxList(a).filter(t=>t.date.slice(0,k.length)===k);
   const tt=accTotals(a,txs),endBal=accBalanceAt(a,k);
@@ -2936,10 +2931,10 @@ function viewAccMonth(){
  '<div class="seg" style="margin-bottom:6px">'+[["shuushi","収支"],["transfer","振替"],["both","収支+振替"]].map(([v,l])=>
   '<button class="'+(accMonthFilter===v?"on":"")+'" style="'+(accMonthFilter===v?"color:#fff":"")+
   '" onclick="setAccMonthFilter(\''+v+'\')">'+l+"</button>").join("")+"</div>"+
- '<div class="accd-sum3">'+
-  '<div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div><div class="l">収支</div></div>'+
-  '<div><div class="v '+signCls(tot.transfer)+'">'+fmtAcc(tot.transfer)+'</div><div class="l">振替</div></div>'+
-  '<div><div class="v '+signCls(tot.total)+'">'+fmtAcc(tot.total)+'</div><div class="l">合計</div></div></div>';
+ '<div class="sum3">'+
+  '<div><div class="l">収支</div><div class="v '+signCls(tot.shuushi)+'">'+fmtAcc(tot.shuushi)+'</div></div>'+
+  '<div><div class="l">振替</div><div class="v '+signCls(tot.transfer)+'">'+fmtAcc(tot.transfer)+'</div></div>'+
+  '<div><div class="l">合計</div><div class="v '+signCls(tot.total)+'">'+fmtAcc(tot.total)+'</div></div></div>';
  const days=[...new Set(shown.map(t=>t.date))].sort().reverse();
  if(!days.length)h+='<div class="empty">この月の明細はありません</div>';
  for(const date of days){
