@@ -280,6 +280,7 @@ img,svg,table{max-width:100%}
 .accd-prow{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;cursor:pointer}
 .accd-prow .left{font-size:15px;line-height:1.65;font-variant-numeric:tabular-nums}
 .accd-prow .left .lb{color:var(--mut)}
+.accd-prow .left .gross{color:var(--mut);font-size:12px;white-space:nowrap}
 .accd-prow .right{margin-left:auto;font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .accd-prow .right .lb{color:var(--mut)}
 .accd-prow .chev{color:var(--mut)}
@@ -2861,10 +2862,19 @@ function viewAccDetail(){
   const tt=accTotals(a,txs),endBal=accBalanceAt(a,k);
   const label=mode==="month"?k.replace("-","年")+"月":k+"年";
   const tap=mode==="month"?"openAccMonth('"+k+"')":"setAccDetailMode('month')";
+  /* ネットが0でも出入りがある月（例: 楽天カードは16日に投信積立で
+     ¥100,000出て、27日頃に引き落としで¥100,000入るため月次振替が
+     ¥0になる）は「入っていない」と誤解しないよう出入りを添える */
+  const grossNote=(net,part)=>{
+   if(net!==0)return"";
+   let inn=0,out=0;
+   for(const t of txs){const d=accDeltaParts(t,a)[part];
+    if(d>0)inn+=d;else out+=-d}
+   return inn||out?' <span class="gross">（出 '+fmtAcc(out)+'／入 '+fmtAcc(inn)+'）</span>':""};
   h+='<div class="accd-period">'+label+'</div>'+
   '<div class="accd-prow" onclick="'+tap+'"><div class="left">'+
-   '<div><span class="lb">収支：</span><span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+'</span></div>'+
-   '<div><span class="lb">振替：</span><span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+'</span></div></div>'+
+   '<div><span class="lb">収支：</span><span class="'+signCls(tt.shuushi)+'">'+fmtAcc(tt.shuushi)+'</span>'+grossNote(tt.shuushi,"shuushi")+'</div>'+
+   '<div><span class="lb">振替：</span><span class="'+signCls(tt.transfer)+'">'+fmtAcc(tt.transfer)+'</span>'+grossNote(tt.transfer,"transfer")+'</div></div>'+
    '<div class="right"><span class="lb">残高：</span><span class="'+signCls(endBal)+'">'+fmtAcc(endBal)+'</span></div>'+
    '<span class="chev">›</span></div>';
  }
