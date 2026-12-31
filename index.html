@@ -1361,24 +1361,37 @@ function mergeSyncTxBalances(sync,onlyNames){
   const acc=resolveSyncAccount(s.accountName,s.subAccountName);
   // 「未対応金融機関」で口座名が一致した明細は、紐付け先のアカウント名で持つ
   const accName=acc?acc.name:(s.accountName===NONE_ACC?"":s.accountName);
+  /* 口座振替（パソコン振込）は相手がクリハラナオキ（自分の口座間）の分だけ
+     振替扱い。それ以外への振込は通常の支出として数える
+     （2027-01-01 直輝の指示）。PayPayカード支払いはカード引き落とし
+     なので振替のまま。旧ペイロードで振替になっていてもここで直すため、
+     既存明細にも同期のたびに反映される（手編集分は下で触らない） */
+  let sType=s.type,sExcluded=s.excluded;
+  const sMemo=s.memo||"";
+  if((sType==="transfer"||sExcluded)&&sMemo.includes("パソコン振込")&&
+     !sMemo.includes("クリハラ")&&!sMemo.includes("ペイペイカ")&&
+     !sMemo.toUpperCase().includes("PAYPAY")){
+   sType="expense";sExcluded=false;
+  }
   const learned=data.descMap[s.memo];
-  const catName=(s.type==="transfer"||s.excluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
-  const cat=catName?catByName(catName,s.type==="income"?"income":"expense"):null;
+  const catName=(sType==="transfer"||sExcluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
+  const cat=catName?catByName(catName,sType==="income"?"income":"expense"):null;
   const ex=byMe.get(s.meId);
   if(ex){
    if(ex.cardDebitKey&&!ex.edited){
     // 振替に直したカード引き落とし明細: 金額・日付だけMEに合わせ、経路は守る
     ex.date=s.date;ex.amount=s.amount;ex.memo=s.memo;updated++;
    }else if(!ex.edited&&ex.source!=="manual"){ // 手入力・編集済み明細は同期で一切触らない
-    ex.date=s.date;ex.amount=s.amount;ex.type=s.type;ex.excluded=s.excluded;
-    if(cat)ex.categoryId=cat.id; ex.accountId=acc?acc.id:null; ex.accountName=accName;
+    ex.date=s.date;ex.amount=s.amount;ex.type=sType;ex.excluded=sExcluded;
+    ex.categoryId=cat?cat.id:null;ex.categoryName=catName||null;
+    ex.accountId=acc?acc.id:null; ex.accountName=accName;
     ex.subAccountName=s.accountName===NONE_ACC?null:(s.subAccountName||null); ex.memo=s.memo; updated++;
    }
   }else{
-   data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:s.type,amount:s.amount,
+   data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:sType,amount:s.amount,
     categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:accName,
     subAccountName:s.accountName===NONE_ACC?null:(s.subAccountName||null),memo:s.memo,
-    source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:s.excluded,edited:false});
+    source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:sExcluded,edited:false});
    added++;
   }
  }
