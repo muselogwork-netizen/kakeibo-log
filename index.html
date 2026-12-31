@@ -1762,16 +1762,29 @@ function txAccDelta(t,a){
  if(t.toAccountId===a.id)d+=t.amount;
  return d;
 }
+/* 残高計算に入れる分。balanceNeutralFrom/To で振替元・振替先を別々に
+   除ける（旧 balanceNeutral は両方除く扱い）。
+   例: 楽天カード引き落としは銀行残高には反映済みだが、MEのカード利用残高には
+   反映されていない（引き落とし後も残高が減らない）ため、銀行側だけ除き、
+   カード側は振替分を残高に反映しないと二重に残る。 */
+function txBalanceDelta(t,a){
+ const neutralFrom=t.balanceNeutralFrom!=null?t.balanceNeutralFrom:!!t.balanceNeutral;
+ const neutralTo=t.balanceNeutralTo!=null?t.balanceNeutralTo:!!t.balanceNeutral;
+ let d=0;
+ if(t.accountId===a.id&&!neutralFrom)d+=t.type==="income"?t.amount:-t.amount;
+ if(t.toAccountId===a.id&&!neutralTo)d+=t.amount;
+ return d;
+}
 function accBalance(a){
  // balanceNeutral（カード引き落とし振替等）はME残高に既に反映済みの動きなので、
  // 残高計算には入れない（明細としては残るが残高が二重に減らない）
- const manual=data.transactions.filter(t=>t.source!=="me"&&!t.balanceNeutral)
-  .reduce((s,t)=>s+txAccDelta(t,a),0);
+ const manual=data.transactions.filter(t=>t.source!=="me")
+  .reduce((s,t)=>s+txBalanceDelta(t,a),0);
  // balanceOffset: CSV取り込み等で過去明細を入れた時に、現在の残高が
  // 取り込み前と変わらないよう差し引きする調整額（初期残高の調整に相当）
  if(a.meBalance!=null)return a.meBalance+manual+(a.balanceOffset||0);
- const all=data.transactions.filter(t=>!t.balanceNeutral)
-  .reduce((s,t)=>s+txAccDelta(t,a),0);
+ const all=data.transactions
+  .reduce((s,t)=>s+txBalanceDelta(t,a),0);
  return (a.initialBalance||0)+all+(a.balanceOffset||0);
 }
 let accSort={on:false};
@@ -2208,6 +2221,39 @@ function applyCardDebitCorrections(sync){
  }
  return n;
 }
+/* カード利用残高（ME）に引き落としが反映済みか、残高履歴で判定する。
+   反映済みなら振替明細は残高計算から除く（balanceNeutralTo）。
+   未反映（例: 楽天カードは引き落とし後もME残高が減らない）なら、
+   カード側だけ振替分を残高に反映する。銀行側は常に反映済みとして除く。
+   同期のたびに再判定するので、ME残高に後から反映されれば自動で戻る。 */
+function cardDebitBalanceReflected(g,cardAcc,desired){
+ const hist=data.balanceHistory||[];
+ const names=new Set([cardAcc.name,...(cardAcc.meNames||[])]);
+ const due=g.dueDate||cardDueDate(g.ym||ymOf(todayStr()),g.settings||cardSettingsOf(cardAcc));
+ const addDays=(ds,n)=>{const d=new Date(ds+"T00:00:00");d.setDate(d.getDate()+n);
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+ let before=null,after=null;
+ for(const h of hist){
+  if(!names.has(h.name)||h.category!=="クレジットカード利用残高")continue;
+  if(h.date<due&&h.date>=addDays(due,-14)&&(!before||h.date>before.date))before=h;
+  if(h.date>=due&&(!after||h.date>after.date))after=h;
+ }
+ if(!before||!after)return true; // 判定材料が無ければ従来通り反映済み扱い
+ let usage=0;
+ for(const t of data.transactions){
+  if(t.source!=="me"||!isCounted(t)||t.date<=before.date||t.date>after.date)continue;
+  const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+  if(cardGroupKey(name)===g.key||cardGroupKey(t.subAccountName||"")===g.key)
+   usage+=t.type==="income"?-t.amount:t.amount;
+ }
+ const implied=Math.abs(before.amount)-Math.abs(after.amount)+usage;
+ return implied>=desired*0.5;
+}
+function setCardDebitNeutral(t,reflected){
+ t.balanceNeutralFrom=true; // 銀行残高には反映済み
+ t.balanceNeutralTo=!!reflected;
+ t.balanceNeutral=!!reflected;
+}
 function ensureCardDebitTransfers(){
  const today=todayStr(),curYM=ymOf(today);
  const targetYMs=[shiftYM(curYM,-1),curYM].filter(ym=>ym>=CARD_DEBIT_START_YM);
@@ -2245,6 +2291,7 @@ function ensureCardDebitTransfers(){
     desiredDate=actuals[actuals.length-1].date;estimated=false;
    }
    if(!(desired>0))continue;
+   const reflected=cardDebitBalanceReflected({...g,ym},cardAcc,desired);
    // 既存明細の振替化（生成済み振替は除く）
    const generated=existing.filter(t=>t.source==="cardDebit");
    const others=existing.filter(t=>t.source!=="cardDebit");
@@ -2256,7 +2303,7 @@ function ensureCardDebitTransfers(){
     t.type="transfer";t.excluded=true;t.categoryId=null;t.categoryName=null;
     t.accountId=payAcc.id;t.accountName=payAcc.name;
     t.toAccountId=cardAcc.id;t.toAccountName=cardAcc.name;
-    t.cardDebitKey=cdKey;t.balanceNeutral=true;
+    t.cardDebitKey=cdKey;setCardDebitNeutral(t,reflected);
     t.cardDebitEstimated=estimated&&!!correction?false:t.cardDebitEstimated||false;
     if(!wasTransfer)converted++;
     if(!others.includes(t))others.push(t);
@@ -2268,8 +2315,8 @@ function ensureCardDebitTransfers(){
     // 既存が多ければ触らない（明細を消したり減らしたりしない）
     const diff=desired-otherSum;
     if(diff>0&&gen){
-     if(gen.amount!==diff||gen.cardDebitEstimated){
-      gen.amount=diff;gen.cardDebitEstimated=false;
+     if(gen.amount!==diff||gen.cardDebitEstimated||gen.balanceNeutralTo!==reflected){
+      gen.amount=diff;gen.cardDebitEstimated=false;setCardDebitNeutral(gen,reflected);
       if(desiredDate)gen.date=desiredDate;updated++}
     }else if(diff>0){
      data.transactions.push({id:"carddebit_"+cdKey.replace(/[^0-9a-z]/gi,"_"),
@@ -2277,7 +2324,8 @@ function ensureCardDebitTransfers(){
       categoryId:null,categoryName:null,accountId:payAcc.id,accountName:payAcc.name,
       toAccountId:cardAcc.id,toAccountName:cardAcc.name,
       memo:g.label+"引き落とし",source:"cardDebit",excluded:true,edited:false,
-      cardDebitKey:cdKey,cardDebitEstimated:false,balanceNeutral:true});
+      cardDebitKey:cdKey,cardDebitEstimated:false,balanceNeutral:reflected,
+      balanceNeutralFrom:true,balanceNeutralTo:reflected});
      created++;
     }
     continue;
@@ -2288,11 +2336,11 @@ function ensureCardDebitTransfers(){
    if(gen){
     if(gen.amount!==amount||gen.date!==date||
        gen.accountId!==payAcc.id||gen.toAccountId!==cardAcc.id||
-       gen.cardDebitEstimated!==estimated){
+       gen.cardDebitEstimated!==estimated||gen.balanceNeutralTo!==reflected){
      gen.amount=amount;gen.date=date;gen.accountId=payAcc.id;
      gen.accountName=payAcc.name;gen.toAccountId=cardAcc.id;
      gen.toAccountName=cardAcc.name;gen.cardDebitEstimated=estimated;
-     gen.balanceNeutral=true;gen.type="transfer";gen.excluded=true;
+     setCardDebitNeutral(gen,reflected);gen.type="transfer";gen.excluded=true;
      updated++;
     }
    }else{
@@ -2302,7 +2350,8 @@ function ensureCardDebitTransfers(){
      categoryId:null,categoryName:null,accountId:payAcc.id,accountName:payAcc.name,
      toAccountId:cardAcc.id,toAccountName:cardAcc.name,
      memo:g.label+"引き落とし",source:"cardDebit",excluded:true,edited:false,
-     cardDebitKey:cdKey,cardDebitEstimated:estimated,balanceNeutral:true});
+     cardDebitKey:cdKey,cardDebitEstimated:estimated,balanceNeutral:reflected,
+     balanceNeutralFrom:true,balanceNeutralTo:reflected});
     created++;
    }
   }
@@ -2586,14 +2635,14 @@ function accDeltaParts(t,a){
 function accTotals(a,txs){
  let shuushi=0,transfer=0,neutral=0;
  for(const t of txs){const p=accDeltaParts(t,a);shuushi+=p.shuushi;transfer+=p.transfer;
-  if(t.balanceNeutral)neutral+=p.shuushi+p.transfer}
+  neutral+=(p.shuushi+p.transfer)-txBalanceDelta(t,a)}
  // 合計は残高の動き（balanceNeutral分はME残高に反映済みなので除く）
  return{shuushi,transfer,total:shuushi+transfer-neutral};
 }
 function accInitial(a){return accBalance(a)-accTotals(a,accTxList(a)).total}
 function accBalanceAt(a,upto){ // upto: "YYYY-MM" or "YYYY" の末時点
- return accInitial(a)+accTxList(a).filter(t=>t.date.slice(0,upto.length)<=upto&&!t.balanceNeutral)
-  .reduce((s,t)=>s+txAccDelta(t,a),0);
+ return accInitial(a)+accTxList(a).filter(t=>t.date.slice(0,upto.length)<=upto)
+  .reduce((s,t)=>s+txBalanceDelta(t,a),0);
 }
 const signCls=n=>n<0?"red":"blue";
 window.openAccDetail=id=>{accDetailId=id;accDetailMode="month";view="accDetail";render();window.scrollTo(0,0)};
@@ -2700,7 +2749,7 @@ function viewAccMonth(){
  const balAfter=new Map();let run=accInitial(a);
  const chronological=accTxList(a).map((t,i)=>[t,i])
   .sort((x,z)=>x[0].date<z[0].date?-1:x[0].date>z[0].date?1:x[1]-z[1]);
- for(const[t]of chronological){if(!t.balanceNeutral)run+=txAccDelta(t,a);balAfter.set(t.id,run)}
+ for(const[t]of chronological){run+=txBalanceDelta(t,a);balAfter.set(t.id,run)}
  const monthAll=accTxList(a).filter(t=>ymOf(t.date)===ym);
  const tot=accTotals(a,monthAll);
  const shown=monthAll.filter(t=>{
