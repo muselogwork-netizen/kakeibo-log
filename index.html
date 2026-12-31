@@ -1044,8 +1044,10 @@ function applyAccountDelete(del){
  const removed=[];
  for(const spec of del.accounts){
   const found=data.accounts.find(a=>a.name===spec.name)||accByName(spec.name);
-  // 手で作った／触ったアカウントは一度だけ操作でも消さない
-  const target=found&&isUserManagedAccount(found)?null:found;
+  // 手で作った／触ったアカウントは一度だけ操作でも消さない。
+  // ただし直輝が明示して消すよう指示した分（force）はその限りでない
+  // （例: 2027-01-01「楽天市場消して二度と復活しないで」）
+  const target=found&&isUserManagedAccount(found)&&!spec.force?null:found;
   if(found&&!target){moved[spec.name]=0;detached[spec.name]=0;
    fixedRenamed[spec.name]=0;continue}
   const destFound=spec.moveTo?accByName(spec.moveTo):null;
@@ -1505,7 +1507,7 @@ window.tapSync=async()=>{
   const r=mergeSync(sync);data.seeded=true;save();
   if(r.restore)toast("楽天カードをMEから反映しました",4000);
   else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
-  else if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
+  else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない。
@@ -1537,7 +1539,7 @@ async function autoSync(force){
   else if(!$("#modal").innerHTML)render();
   if(r.restore)toast("楽天カードをMEから反映しました",4000);
   else if(r.remove)toast("毎日家計簿CSVの取り込みを取り消しました（"+r.remove.removedTx+"件削除）",4000);
-  else if(r.del)toast("Oliveクレジットカード・Amazonマスターカード・なしを削除しました",4000);
+  else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
