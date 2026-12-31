@@ -2311,17 +2311,30 @@ function applyWebTransfers(sync){
      !(Number(e.amount)>0))continue;
   if(deletedKeys.has(e.key))continue; // 手で消した分は復活させない
   if(e.cardDebitKey&&deletedDebitKeys.has(e.cardDebitKey))continue;
-  const fromAcc=accByName(e.fromAccountName);
-  const toAcc=accByName(e.toAccountName);
-  if(!fromAcc||!toAcc||fromAcc.id===toAcc.id)continue; // アカウントは作らない
-  if(isManualAccount(fromAcc)||isManualAccount(toAcc))continue;
+  // 手で直した生成済み引き落とし（合計額1件）がある月は、Web明細の
+  // 内訳行を足して二重にしない（手修正を正とする）
+  if(e.cardDebitKey&&data.transactions.some(x=>x.cardDebitKey===e.cardDebitKey&&
+     x.source==="cardDebit"&&x.edited&&!x.webTransferKey))continue;
+  const fromAcc=e.fromAccountName?accByName(e.fromAccountName):null;
+  const toAcc=e.toAccountName?accByName(e.toAccountName):null;
+  // 未設定の相手先（null）はそのまま未設定で取り込む。アカウントは作らない
+  if((e.fromAccountName&&!fromAcc)||(e.toAccountName&&!toAcc))continue;
+  if(!fromAcc&&!toAcc)continue;
+  if(fromAcc&&toAcc&&fromAcc.id===toAcc.id)continue;
+  if((fromAcc&&isManualAccount(fromAcc))||(toAcc&&isManualAccount(toAcc)))continue;
   const amount=Number(e.amount);
+  /* 同日・同額・同経路の別明細（投信の同額2件等）や、同じ引き落とし月の
+     3件（三井住友カード分）を1件に潰さない。既に別のwebTransferKeyが
+     付いた明細には紐付け直さず、未紐付けの既存明細にだけ当てる。
+     生成済みの引き落とし振替（合計額1件）は最初の1件に紐付けて
+     金額をWeb明細の額に直し、残りは新規作成して合計を合わせる */
   let t=data.transactions.find(x=>x.webTransferKey===e.key)||
-   (e.cardDebitKey?data.transactions.find(x=>x.cardDebitKey===e.cardDebitKey):null)||
-   data.transactions.find(x=>x.type==="transfer"&&x.date===e.date&&
-    x.amount===amount&&x.accountId===fromAcc.id&&x.toAccountId===toAcc.id)||
-   (e.kind==="cardUsage"?data.transactions.find(x=>x.date===e.date&&
-    x.amount===amount&&x.accountId===fromAcc.id&&
+   (e.cardDebitKey?data.transactions.find(x=>x.cardDebitKey===e.cardDebitKey&&
+     !x.webTransferKey&&(x.source==="cardDebit"||x.amount===amount)):null)||
+   data.transactions.find(x=>!x.webTransferKey&&x.type==="transfer"&&x.date===e.date&&
+    x.amount===amount&&x.accountId===(fromAcc?fromAcc.id:null)&&x.toAccountId===(toAcc?toAcc.id:null))||
+   (e.kind==="cardUsage"?data.transactions.find(x=>!x.webTransferKey&&x.date===e.date&&
+    x.amount===amount&&x.accountId===(fromAcc?fromAcc.id:null)&&
     String(x.memo||"").includes("投信積立")):null);
   if(t){
    // 既存明細と重複させない。手修正分はキーだけ付けて内容は守る
@@ -2339,8 +2352,8 @@ function applyWebTransfers(sync){
    t.memo,t.balanceNeutralFrom,t.balanceNeutralTo,t.cardDebitEstimated]);
   t.date=e.date;t.type="transfer";t.amount=amount;
   t.categoryId=null;t.categoryName=null;
-  t.accountId=fromAcc.id;t.accountName=fromAcc.name;
-  t.toAccountId=toAcc.id;t.toAccountName=toAcc.name;
+  t.accountId=fromAcc?fromAcc.id:null;t.accountName=fromAcc?fromAcc.name:null;
+  t.toAccountId=toAcc?toAcc.id:null;t.toAccountName=toAcc?toAcc.name:null;
   t.memo=e.memo||t.memo||"振替";t.excluded=true;
   t.webTransferKey=e.key;t.webTransferKind=e.kind||null;
   if(e.cardDebitKey)t.cardDebitKey=e.cardDebitKey;
