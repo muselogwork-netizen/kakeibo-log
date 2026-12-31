@@ -1442,9 +1442,10 @@ function mergeSync(sync){
  // カード引き落とし振替明細: Web明細照合の金額修正を取り込み、
  // 推定・実績から振替明細を自動生成／更新する（手修正・手削除は尊重）
  const debitCorrected=applyCardDebitCorrections(sync);
+ const webTransfers=applyWebTransfers(sync); // Web確認済み振替（投信積立等）
  const debitTransfers=ensureCardDebitTransfers();
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,
-  debitCorrected,debitTransfers};
+  debitCorrected,webTransfers,debitTransfers};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -2040,6 +2041,19 @@ function monthlyDebitSummary(dateOverride,ymOverride){
   if(t.source==="csv"&&meCardGroups.has(key))continue; // 二重計上防止
   groupOf(key).total+=t.type==="income"?-t.amount:t.amount;
  }
+ /* ME Webで確認したカード利用振替（楽天カード→楽天証券の投信積立等）は
+    支出合計には入れないが、翌月引き落とし額の利用分としては数える。
+    同じ利用分がME明細でも届いている場合は二重に数えない。 */
+ for(const t of data.transactions){
+  if(t.webTransferKind!=="cardUsage"||t.type!=="transfer")continue;
+  const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+  if(!(a?isCreditCardAccount(a):isCreditCardName(name)))continue;
+  const key=cardGroupKey(name),per=periodOf(key);
+  if(t.date<per.start||t.date>per.end)continue;
+  const dupCounted=data.transactions.some(x=>x!==t&&isCounted(x)&&
+   x.date===t.date&&x.amount===t.amount&&cardKeyOf(x)===key);
+  if(!dupCounted)groupOf(key).total+=t.amount;
+ }
  for(const g of groups.values())g.total=Math.max(0,g.total);
  // 当月のカード引き落とし実績を差し引く（口座・カードが特定できない分は残額のあるカードへ充てる）
  const cardDebits=[];
@@ -2239,20 +2253,118 @@ function cardDebitBalanceReflected(g,cardAcc,desired){
   if(h.date>=due&&(!after||h.date>after.date))after=h;
  }
  if(!before||!after)return true; // 判定材料が無ければ従来通り反映済み扱い
- let usage=0;
+ let usage=0,otherPayments=0;
+ const currentKey=g.cardDebitKey||cardDebitKeyOf(g.ym||ymOf(due),g.key);
+ const countedSigs=new Set();
  for(const t of data.transactions){
-  if(t.source!=="me"||!isCounted(t)||t.date<=before.date||t.date>after.date)continue;
-  const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
-  if(cardGroupKey(name)===g.key||cardGroupKey(t.subAccountName||"")===g.key)
-   usage+=t.type==="income"?-t.amount:t.amount;
+  if(t.date<=before.date||t.date>after.date)continue;
+  if(t.source==="me"&&isCounted(t)){
+   const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+   if(cardGroupKey(name)===g.key||cardGroupKey(t.subAccountName||"")===g.key){
+    usage+=t.type==="income"?-t.amount:t.amount;
+    countedSigs.add(t.date+"|"+t.amount);
+   }
+  }
  }
- const implied=Math.abs(before.amount)-Math.abs(after.amount)+usage;
+ for(const t of data.transactions){
+  if(t.date<=before.date||t.date>after.date)continue;
+  // Web確認済みのカード利用振替（投信積立等）も利用残高を増やす分として数える
+  if(t.webTransferKind==="cardUsage"&&t.type==="transfer"&&
+     !countedSigs.has(t.date+"|"+t.amount)){
+   const a=accById(t.accountId),name=a?a.name:txAccountLabel(t);
+   if(cardGroupKey(name)===g.key)usage+=t.amount;
+  }
+  // 判定対象より後の別月引き落としは差し引いて、この月分だけを切り分ける
+  if(t.cardDebitKey&&t.cardDebitKey!==currentKey&&cardDebitGroup(t)===g.key)
+   otherPayments+=t.amount;
+ }
+ const implied=Math.abs(before.amount)-Math.abs(after.amount)+usage-otherPayments;
  return implied>=desired*0.5;
 }
 function setCardDebitNeutral(t,reflected){
  t.balanceNeutralFrom=true; // 銀行残高には反映済み
  t.balanceNeutralTo=!!reflected;
  t.balanceNeutral=!!reflected;
+}
+
+/* ME Web明細照合で確認した振替明細の取り込み口。
+   MEコネクタは振替明細を返さないため、楽天カード→楽天証券の投信積立や
+   銀行→楽天カードの引き落としはWebで確認して同期ペイロードの
+   webTransfers [{key,date,amount,fromAccountName,toAccountName,memo,
+   kind:"cardUsage"|"cardDebit",cardDebitKey}] で渡す
+   （sync.pyが private/web-transfers.json から引き継ぐ。毎月3日の照合で
+   前月分を追記すれば、次回同期で取り込まれる）。
+   - 振替なので支出・収入合計には入らない
+   - 残高は二重に動かさない（cardUsageは両側、cardDebitは銀行側を除き、
+     カード側はME残高への反映状況で判定する）
+   - アカウントは作らない。手で直した明細は上書きせず、手で消した分は
+     復活させない。既存の生成済み引き落とし振替とは重複させない */
+function applyWebTransfers(sync){
+ const list=sync&&Array.isArray(sync.webTransfers)?sync.webTransfers:[];
+ if(!list.length)return{created:0,updated:0};
+ const deletedKeys=new Set(data.deletedWebTransferKeys||[]);
+ const deletedDebitKeys=new Set(data.deletedCardDebitKeys||[]);
+ let created=0,updated=0;
+ for(const e of list){
+  if(!e||!e.key||!/^\d{4}-\d{2}-\d{2}$/.test(e.date||"")||
+     !(Number(e.amount)>0))continue;
+  if(deletedKeys.has(e.key))continue; // 手で消した分は復活させない
+  if(e.cardDebitKey&&deletedDebitKeys.has(e.cardDebitKey))continue;
+  const fromAcc=accByName(e.fromAccountName);
+  const toAcc=accByName(e.toAccountName);
+  if(!fromAcc||!toAcc||fromAcc.id===toAcc.id)continue; // アカウントは作らない
+  if(isManualAccount(fromAcc)||isManualAccount(toAcc))continue;
+  const amount=Number(e.amount);
+  let t=data.transactions.find(x=>x.webTransferKey===e.key)||
+   (e.cardDebitKey?data.transactions.find(x=>x.cardDebitKey===e.cardDebitKey):null)||
+   data.transactions.find(x=>x.type==="transfer"&&x.date===e.date&&
+    x.amount===amount&&x.accountId===fromAcc.id&&x.toAccountId===toAcc.id)||
+   (e.kind==="cardUsage"?data.transactions.find(x=>x.date===e.date&&
+    x.amount===amount&&x.accountId===fromAcc.id&&
+    String(x.memo||"").includes("投信積立")):null);
+  if(t){
+   // 既存明細と重複させない。手修正分はキーだけ付けて内容は守る
+   if(t.webTransferKey!==e.key||t.webTransferKind!==(e.kind||null)){
+    t.webTransferKey=e.key;t.webTransferKind=e.kind||null;updated++}
+   if(e.cardDebitKey&&!t.cardDebitKey)t.cardDebitKey=e.cardDebitKey;
+   if(t.edited)continue;
+  }else{
+   t={id:"webtransfer_"+String(e.key).replace(/[^0-9a-z]/gi,"_"),
+    source:"webTransfer",edited:false};
+   if(data.transactions.some(x=>x.id===t.id))continue;
+   data.transactions.push(t);created++;
+  }
+  const before=JSON.stringify([t.date,t.amount,t.accountId,t.toAccountId,
+   t.memo,t.balanceNeutralFrom,t.balanceNeutralTo,t.cardDebitEstimated]);
+  t.date=e.date;t.type="transfer";t.amount=amount;
+  t.categoryId=null;t.categoryName=null;
+  t.accountId=fromAcc.id;t.accountName=fromAcc.name;
+  t.toAccountId=toAcc.id;t.toAccountName=toAcc.name;
+  t.memo=e.memo||t.memo||"振替";t.excluded=true;
+  t.webTransferKey=e.key;t.webTransferKind=e.kind||null;
+  if(e.cardDebitKey)t.cardDebitKey=e.cardDebitKey;
+  if(e.kind==="cardDebit"){
+   const reflected=typeof e.balanceNeutralTo==="boolean"?e.balanceNeutralTo:
+    cardDebitBalanceReflected({key:cardGroupKey(toAcc.name),
+     ym:ymOf(e.date),dueDate:e.date,cardDebitKey:e.cardDebitKey,
+     settings:cardSettingsOf(toAcc)},toAcc,amount);
+   t.balanceNeutralFrom=typeof e.balanceNeutralFrom==="boolean"?
+    e.balanceNeutralFrom:true;
+   t.balanceNeutralTo=reflected;t.balanceNeutral=reflected;
+   t.cardDebitEstimated=false; // Web確認済み
+  }else{
+   t.balanceNeutralFrom=typeof e.balanceNeutralFrom==="boolean"?
+    e.balanceNeutralFrom:true;
+   t.balanceNeutralTo=typeof e.balanceNeutralTo==="boolean"?
+    e.balanceNeutralTo:true;
+   t.balanceNeutral=t.balanceNeutralFrom&&t.balanceNeutralTo;
+  }
+  const after=JSON.stringify([t.date,t.amount,t.accountId,t.toAccountId,
+   t.memo,t.balanceNeutralFrom,t.balanceNeutralTo,t.cardDebitEstimated]);
+  if(before!==after&&t.source!=="webTransfer")updated++;
+ }
+ if(created||updated)data.transactions.sort((a,b)=>a.date<b.date?-1:1);
+ return{created,updated};
 }
 function ensureCardDebitTransfers(){
  const today=todayStr(),curYM=ymOf(today);
@@ -2310,6 +2422,13 @@ function ensureCardDebitTransfers(){
    }
    const otherSum=others.reduce((sum,t)=>sum+t.amount,0);
    const gen=generated[0]||null;
+   if(gen&&gen.webTransferKey){
+    // Web明細で確認済みの引き落とし。金額・日付は推定で上書きせず、
+    // ME残高への反映状況（balanceNeutralTo）だけ毎回判定し直す
+    if(gen.balanceNeutralTo!==reflected){
+     setCardDebitNeutral(gen,reflected);updated++}
+    continue;
+   }
    if(correction&&others.length&&!gen){
     // Web照合額と既存明細合計がズレる場合は、差分だけ振替で補う／
     // 既存が多ければ触らない（明細を消したり減らしたりしない）
@@ -3370,6 +3489,10 @@ window.delTx=id=>{if(!confirm("この明細を削除しますか？"))return;
   if(!Array.isArray(data.deletedTxMeIds))data.deletedTxMeIds=[];
   if(!data.deletedTxMeIds.includes(target.meId))
    data.deletedTxMeIds.push(target.meId)}
+ if(target&&target.webTransferKey){ // 手で消したWeb確認振替は同期で復活させない
+  if(!Array.isArray(data.deletedWebTransferKeys))data.deletedWebTransferKeys=[];
+  if(!data.deletedWebTransferKeys.includes(target.webTransferKey))
+   data.deletedWebTransferKeys.push(target.webTransferKey)}
  if(target&&target.cardDebitKey){ // 手で消した引き落とし振替は自動生成で復活させない
   if(!Array.isArray(data.deletedCardDebitKeys))data.deletedCardDebitKeys=[];
   if(!data.deletedCardDebitKeys.includes(target.cardDebitKey))
