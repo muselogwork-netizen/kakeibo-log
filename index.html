@@ -438,6 +438,7 @@ const P={
  tag:'<path d="M3.5 12.5v-9h9L21 12l-8.5 8.5L3.5 12.5z"/><circle cx="8" cy="8" r="1.4"/>',
  borrow:'<rect x="3" y="7" width="15" height="10" rx="2"/><circle cx="10.5" cy="12" r="2.6"/><path d="M21 12h-4.5M18.8 9.8L16.6 12l2.2 2.2"/>',
  fee:'<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5L8.5 15.5"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="15" r="1.6"/>',
+ refund:'<path d="M4.5 10a8 8 0 0 1 13.1-4.6L20 8M20 3.8V8h-4.2"/><path d="M9.2 11l2.8 3.4L14.8 11M12 14.4V19M9.9 16.1h4.2"/>',
  question:'<circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.5A2.4 2.4 0 1 1 12 12v1.5"/><path d="M12 17h.01"/>',
  wallet:'<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6"/><circle cx="16.5" cy="14.5" r="1.2" fill="currentColor" stroke="none"/>',
  cash:'<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6.2 10h.01M17.8 14h.01"/>',
@@ -454,7 +455,7 @@ const P={
  navPie:'<path d="M12 3.5A8.5 8.5 0 1 0 20.5 12H12V3.5z"/><path d="M15 3.8A8.5 8.5 0 0 1 20.2 9H15V3.8z"/>',
  navGear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
 };
-const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow","手数料":"fee"};
+const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow","手数料":"fee","還付":"refund"};
 /* アイコンレジストリ: 新しいアイコンは上の P にパスを1行足し、下の ICON_META に
    [キー,"表示名","グループ"] を1行足すだけで、アカウント追加・編集のアイコン一覧に自動で並ぶ。
    ICON_META に無い P のキーも一覧には出る（表示名はキー名）。Museが生成して追加する時もこの2か所だけ触る。 */
@@ -468,7 +469,7 @@ const ICON_META=[
  ["heart","ハート","カテゴリ"],["car","車","カテゴリ"],["medical","医療","カテゴリ"],["briefcase","仕事","カテゴリ"],
  ["gift","プレゼント","カテゴリ"],["book","学習","カテゴリ"],["dice","ギャンブル","カテゴリ"],["repay","返済","カテゴリ"],
  ["lend","貸付","カテゴリ"],["borrow","借入","カテゴリ"],["sliders","調整","カテゴリ"],["cigarette","煙草","カテゴリ"],
- ["fee","手数料","カテゴリ"],["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
+ ["fee","手数料","カテゴリ"],["refund","還付","カテゴリ"],["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
  ["search","検索","その他"],["sync","同期","その他"],
 ];
 function iconRegistry(){
@@ -502,7 +503,7 @@ function accIcon(a){if(!a)return svgIcon("bank");
  return svgIcon(key)}
 function migrateAccIcons(){for(const a of data.accounts||[])a.icon=P[a.icon]?a.icon:accIconKeyByName(a.name)}
 const EXP_CATS=[["外食","plate"],["食費","fork"],["通勤費","train"],["交通費","bus"],["健康美容","lotus"],["趣味娯楽","plane"],["服","shirt"],["日用品","sofa"],["女遊び","heart"],["車","car"],["税金","yen"],["医療","medical"],["仕事","briefcase"],["株式投資","chart"],["プレゼント","gift"],["学習","book"],["ギャンブル","dice"],["返済","repay"],["貸付","lend"],["調整","sliders"],["煙草","cigarette"],["手数料","fee"]];
-const INC_CATS=[["給与","banknote"],["チップ","coinbag"],["経費","receipt"],["ポイント付与","star"],["メルカリ","tag"],["ギャンブル","dice"],["株式投資","chart"],["借入","borrow"],["返済","repay"],["税金","yen"],["調整","sliders"]];
+const INC_CATS=[["給与","banknote"],["チップ","coinbag"],["経費","receipt"],["ポイント付与","star"],["メルカリ","tag"],["ギャンブル","dice"],["株式投資","chart"],["借入","borrow"],["返済","repay"],["税金","yen"],["調整","sliders"],["還付","refund"]];
 function defaultData(){return{
  version:1,
  categories:{expense:EXP_CATS.map(([name,icon])=>({id:"cat_e_"+name,name,icon})),
@@ -1808,16 +1809,55 @@ function learnedSyncRule(s){
  if(memo==="株式会社フランシス")return{categoryName:"女遊び"}; // ラブホ
  if(memo.startsWith("X DEVELOPER PLATFORM"))return{categoryName:"仕事"};
  if(memo==="カード手数料")return{categoryName:"手数料"};
+ /* 20〜65（2027-01-01 直輝の回答）。56メルペイは日用品で確定。
+    新しい店名が出たら、Museが名前を1回ネット検索して決める:
+    飲食店→外食、ラブホ→女遊び、普通のホテル→趣味娯楽、
+    シーシャ・カラオケ等飲食店以外の施設→趣味娯楽。分からなければ聞く。 */
+ if(s.type==="expense"&&inst==="PayPay銀行"&&memo==="PayPayカード")
+  return{transfer:true,fromName:inst,toName:"PayPayカード",linkTo:true};
+ if(s.type==="expense"&&memo.includes("クリハラ ナオキ")&&memo.includes("三井住友銀行"))
+  return{transfer:true,fromName:inst,toName:"三井住友銀行",linkTo:true};
+ const learned2={"パソコン振込 エンドウ シズク":"女遊び",
+  "パソコン振込 ガツシユクキヨウシユウヨヤクセンタ-":"車",
+  "振込 ワ-ルドエンタ-テイメント.ド":"給与","株式会社 鴨居自動車学校":"車",
+  "振込 ミドリゼイムシヨ":"還付","振込 ミヤカワ トモヤ":"給与",
+  "MARK IS みなとみらい":"服","レイヤードミヤシタパーク":"服",
+  "DR.MARTENS 原宿店":"服","振込 CYBERAGENT":"給与","裏千葉シュリンプ":"外食",
+  "板前バル日比谷グルメゾン店":"外食","せりいち 仙台駅前":"外食",
+  "タックスナップ":"仕事","ヒトメクリ":"外食","屋久島バーガー":"外食",
+  "SQ*合同会社鹿華":"趣味娯楽","日進商事株式会社":"外食",
+  "TIKTOK SHOP SELLER":"服","ラクテンペイ ルツソ クロ―チエ アシ":"女遊び",
+  "蕎麦処 休屋":"外食","シルスマリア/NFC":"仕事","Oasis GaRDEN 中山店":"健康美容",
+  "ROY UNION LIMITED (HK )":"外食","ラクテンペイ ダイキロウタマプラ―":"外食",
+  "SQ*muse 町田店":"健康美容","C.STAND 町田店/NFC":"趣味娯楽","メルペイ":"日用品",
+  "快活CLUB センター南店(自動精算機)":"趣味娯楽","メトロ自動車株式会社":"交通費",
+  "香川一福ペリエ千葉エキナカ店":"外食",
+  "振込 コウシキサイトタカラクジトウセンキン":"チップ"};
+ if(learned2[memo])return{categoryName:learned2[memo]};
+ if(memo.startsWith("FSshake本部"))return{categoryName:"外食"};
+ if(memo.startsWith("振込サービス シンセイフイナンシヤル"))return{categoryName:"返済"};
+ if(memo.includes("JR東日本みどりの窓口"))return{categoryName:"返済"};
+ if(memo.includes("ゴンチャ")||memo.includes("松屋"))return{categoryName:"外食"};
+ if(memo.startsWith("STEAM PURCHASE"))return{categoryName:"趣味娯楽"};
+ if(memo==="ChargeSPOT")return{categoryName:"日用品"};
+ if(memo.includes("草津温泉スキー場")||memo.includes("オンセン"))return{categoryName:"趣味娯楽"};
+ if(memo.includes("シーシャ")||memo.includes("カラオケ"))return{categoryName:"趣味娯楽"};
  const m=memo.match(/^(?:パソコン振込|振込|CT)\s+([ァ-ヶー]+)\s+([ァ-ヶー]+)$/);
  if(m&&!(m[1]==="クリハラ"&&m[2]==="ナオキ"))return{categoryName:"返済"};
  return null;
 }
 /* 手数料カテゴリを一度だけ作る（直輝が後で消したら復活させない） */
 function ensureLearnedCategories(){
- if(data.learnedRulesV1)return;
- if(!catByName("手数料","expense"))
-  data.categories.expense.push({id:"cat_e_手数料",name:"手数料",icon:"fee"});
- data.learnedRulesV1=true;
+ if(!data.learnedRulesV1){
+  if(!catByName("手数料","expense"))
+   data.categories.expense.push({id:"cat_e_手数料",name:"手数料",icon:"fee"});
+  data.learnedRulesV1=true;
+ }
+ if(!data.learnedRulesV2){
+  if(!catByName("還付","income"))
+   data.categories.income.push({id:"cat_i_還付",name:"還付",icon:"refund"});
+  data.learnedRulesV2=true;
+ }
 }
 function mergeSyncTxBalances(sync,onlyNames){
  ensureLearnedCategories();
