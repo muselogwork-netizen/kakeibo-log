@@ -813,8 +813,15 @@ function normFixedText(s){
 }
 /* 固定収支の予定と実明細の照合。実明細（引き落とし）を常に優先し、
    金額が予定と少しズレていても、被った予定の方は表示しない。
+   直輝が手入力・手修正した明細も実明細と同じ扱いで上書きする
+   （手入力の方が正。同じ照合段階では手入力を優先する）。
    照合の優先順位: ①名前一致（金額差は問わない）②同額＋同カテゴリ
-   ③金額が近い＋同カテゴリ＋同アカウント（名前が明細に無い場合の救済） */
+   ③金額が近い＋同カテゴリ＋同アカウント（名前が明細に無い場合の救済）
+   手入力は③を緩める: 同カテゴリ＋同アカウントで金額が近ければ日付差
+   （±10日）を問わず、カテゴリかアカウントのどちらかが合って金額が
+   近ければ合体する。金額が大きく違う分は名前一致の時だけ合体する。
+   小さい固定支出（iCloud等）でも金額がズレたら手入力を正とする */
+const isManualTx=t=>!!t&&(t.source==="manual"||t.edited);
 function matchFixed(plan,excludeIds){
  const keys=(FIXED_KEYS[plan.memo]||[]).concat([plan.memo]).map(normFixedText).filter(Boolean);
  const pd=new Date(plan.date+"T00:00:00");
@@ -826,31 +833,38 @@ function matchFixed(plan,excludeIds){
   const diff=Math.abs((new Date(t.date+"T00:00:00")-pd)/864e5);
   if(diff>10)continue;
   const memo=normFixedText(t.memo);
-  const nameHit=!!memo&&keys.some(k=>memo.includes(k));
+  /* メモが予定名を含む場合も、予定名がメモを含む場合（短く書いた手入力）も名前一致 */
+  const nameHit=!!memo&&keys.some(k=>memo.includes(k)||(memo.length>=2&&k.includes(memo)));
   const amtDiff=Math.abs(t.amount-plan.amount);
   const catHit=txCategoryName(t)===plan.categoryName;
   const accHit=!!(planAcc&&t.accountId===planAcc.id)||
    (!!plan.accountName&&t.accountName===plan.accountName);
+  const manual=isManualTx(t);
   let tier;
   if(nameHit)tier=0;
   else if(amtDiff===0&&catHit)tier=1;
+  else if(manual&&((catHit&&accHit&&amtDiff<=Math.max(1000,plan.amount*0.5))||
+          ((catHit||accHit)&&amtDiff<=Math.max(500,plan.amount*0.5))||
+          (diff===0&&amtDiff===0)))tier=2;
   else if(catHit&&accHit&&plan.amount>=1000&&diff<=5&&
           amtDiff<=Math.max(500,plan.amount*0.2))tier=2;
   else continue;
-  const score=tier*10000000+(accHit?0:100000)+diff*1000+Math.min(amtDiff,999);
+  /* 同じ段階では手入力を正として優先する */
+  const score=tier*10000000+(manual?-400000:0)+(accHit?0:100000)+diff*1000+Math.min(amtDiff,999);
   if(score<bestScore){bestScore=score;best=t}
  }
  return best;
 }
 /* 固定振替と実際の振替明細の統合: 同額・近い日付（±10日）で照合し、実績を優先する。
-   明細側のアカウントが振替元／振替先のどちらかと合うこと（メモの名前一致でも可） */
+   明細側のアカウントが振替元／振替先のどちらかと合うこと（メモの名前一致でも可）。
+   手入力した振替も上書き対象: 経路が合って金額が少しズレていても、
+   名前が合えば金額差を問わず、予定の方を消して手入力を正とする */
 function matchFixedTransfer(plan,excludeIds){
  const pd=new Date(plan.date+"T00:00:00");
  let best=null,bestScore=1e9;
  for(const t of data.transactions){
   if(excludeIds&&excludeIds.has(t.id))continue;
   if(t.type!=="transfer"&&!t.excluded)continue;
-  if(t.amount!==plan.amount)continue;
   const diff=Math.abs((new Date(t.date+"T00:00:00")-pd)/864e5);
   if(diff>10)continue;
   const acc=accById(t.accountId),toAcc=accById(t.toAccountId);
@@ -858,7 +872,12 @@ function matchFixedTransfer(plan,excludeIds){
   const routeHit=names.includes(plan.fromAccountName)||names.includes(plan.toAccountName);
   const nameHit=!!plan.memo&&(t.memo||"").includes(plan.memo);
   if(!routeHit&&!nameHit)continue;
-  const score=diff*1000-(routeHit?500:0)-(nameHit?5000:0);
+  const amtDiff=Math.abs(t.amount-plan.amount);
+  const manual=isManualTx(t);
+  if(amtDiff!==0&&!(manual&&(nameHit||
+     (routeHit&&amtDiff<=Math.max(500,plan.amount*0.2)))))continue;
+  const score=diff*1000-(routeHit?500:0)-(nameHit?5000:0)
+   -(manual?20000:0)+Math.min(amtDiff,999);
   if(score<bestScore){bestScore=score;best=t}
  }
  return best;
@@ -869,7 +888,7 @@ function plansWithStatus(ym){
   const hit=matchFixed(p,used);
   if(hit)used.add(hit.id);
   const overdue=!hit&&p.date<todayStr();
-  /* 実明細と被ったら金額がズレていても予定は消し、実明細だけを正とする */
+  /* 実明細・手入力と被ったら金額がズレていても予定は消し、そちらだけを正とする */
   return{...p,matchedTx:hit||null,overdue,bigDiff:false};
  });
  const transfers=fixedTransfersForMonth(ym).map(p=>{
@@ -1224,6 +1243,115 @@ function applyPaypayOfficialImport(imp){
   addedCategories:[...new Set(addedCategories)],
   balanceMatched:mismatched.length===0,mismatched};
  data.paypayOfficialImportResult=result;
+ return result;
+}
+/* 毎日家計簿CSVの現金系5アカウント分だけの一度だけ取り込み
+   （2027-01-01 直輝の指示「現金系はなんで去年の月のやつないの？作っといて」）。
+   財布・現金・チップ・日払い・交通費はME連携に来ないため過去月分の
+   明細が無く、アカウント詳細に当月しか出なかった。CSVの全期間分を入れる。
+   以前のCSV取り込み取り消しとは別扱いで、source:"cashCsv" として入れる
+   （取り消し処理で消えない形）。無いアカウントは作る
+   （チップ・日払い・交通費は資産計上オフ）。
+   毎日家計簿CSVには振替と初期残高が書き出されていないため、CSV明細の
+   合計だけでは最終残高にならない。spec.finalBalance（確認済みの
+   最終残高。現金540,000円）がある分はそこへ合わせ、無い分は
+   取り込み前の残高（新規は0）を保つよう初期残高／調整額で逆算する。
+   隣のアカウントの残高・明細は触らない。 */
+function applyCashCsvImport(imp){
+ if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
+ if(!Array.isArray(data.cashCsvImports))data.cashCsvImports=[];
+ if(data.cashCsvImports.includes(imp.id)){
+  // 適用済みでも明細が入っていない場合は再取り込みする
+  // （保存失敗・旧版キャッシュ等で適用記録だけ残った場合の救済。
+  //  csvUuidで重複は防ぐので二重にはならない）
+  const present=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+  const have=imp.transactions.filter(t=>t.csvUuid&&present.has(t.csvUuid)).length;
+  if(have>0)return null; // 明細が入っている分は適用済みとして触らない
+ }
+ const targetNames=["財布","現金","チップ","日払い","交通費"];
+ const specs=(imp.accounts||[]).filter(s=>targetNames.includes(s.name));
+ if(!specs.length)return null;
+ // 全体スナップショットは保存容量を圧迫して保存失敗の原因になるため控えない
+ data.cashCsvImportBackup={importId:imp.id,at:new Date().toISOString()};
+ const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ const createdAccounts=[];
+ const accs=new Map();
+ for(const spec of specs){
+  // 明示指示のため、削除済み・CSV除外・同期除外の記録はこの5件だけ外す
+  forgetDeletedAccount(spec.name);
+  data.csvExcludedAccounts=(data.csvExcludedAccounts||[]).filter(n=>n!==spec.name);
+  data.syncExcludedAccounts=(data.syncExcludedAccounts||[]).filter(d=>
+   typeof d==="string"?d!==spec.name:
+   d&&d.name!==spec.name&&!(d.meNames||[]).includes(spec.name));
+  let a=accByName(spec.name);
+  if(!a){
+   a={id:uid(),name:spec.name,icon:spec.icon||"wallet",
+    excludeAsset:!!spec.excludeAsset,meNames:[spec.name],
+    initialBalance:0,meBalance:null,balanceOffset:0,userManaged:true};
+   data.accounts.push(a);createdAccounts.push(spec.name);
+  }
+  accs.set(spec.name,a);
+ }
+ const addedCategories=[];
+ const ensureCat=(name,type)=>{
+  let c=catByName(name,type);
+  if(!c){c={id:"cat_"+(type==="income"?"i_":"e_")+name,name,
+    icon:CSV_CAT_ICONS[name]||CAT_ICON_BY_NAME[name]||"tag"};
+   data.categories[type==="income"?"income":"expense"].push(c);
+   addedCategories.push(name);}
+  return c;
+ };
+ // 既存明細（手入力・ME分）との重複照合用マルチセット
+ const existing=new Map();
+ for(const t of data.transactions){
+  if(t.type==="transfer"||t.excluded)continue;
+  const acc=accById(t.accountId);
+  const name=acc?acc.name:(t.accountName||"");
+  if(!targetNames.includes(name))continue;
+  const k=t.date+"|"+t.type+"|"+t.amount+"|"+name;
+  existing.set(k,(existing.get(k)||0)+1);
+ }
+ const seenUuid=new Set(data.transactions.map(t=>t.csvUuid).filter(Boolean));
+ let imported=0,duplicates=0;
+ const importedByAccount={};
+ for(const s of imp.transactions){
+  if(!targetNames.includes(s.accountName))continue;
+  // Yahoo!ショッピング分は今後もカウントしない
+  if(/yahoo|ヤフー/i.test(s.memo||""))continue;
+  if(s.csvUuid&&seenUuid.has(s.csvUuid)){duplicates++;continue}
+  const key=s.date+"|"+s.type+"|"+s.amount+"|"+s.accountName;
+  if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
+  const acc=accs.get(s.accountName);if(!acc)continue;
+  const cat=ensureCat(s.categoryName||"未分類",s.type);
+  data.transactions.push({id:"cashcsv_"+(s.csvUuid||uid()),csvUuid:s.csvUuid||null,
+   date:s.date,type:s.type,amount:s.amount,categoryId:cat.id,categoryName:cat.name,
+   accountId:acc.id,accountName:acc.name,memo:s.memo||"",
+   source:"cashCsv",excluded:false,edited:false});
+  if(s.csvUuid)seenUuid.add(s.csvUuid);
+  imported++;importedByAccount[s.accountName]=(importedByAccount[s.accountName]||0)+1;
+ }
+ // 最終残高の指定がある分はそこへ合わせ、それ以外は取り込み前の
+ // 残高へ戻す（新規アカウントは0）。対象5件だけ調整し、隣は変えない
+ const finalByName=new Map(specs.filter(s=>typeof s.finalBalance==="number")
+  .map(s=>[s.name,s.finalBalance]));
+ const targetOf=a=>finalByName.has(a.name)?finalByName.get(a.name):
+  (before.has(a.id)?before.get(a.id):0);
+ for(const a of accs.values()){
+  const delta=accBalance(a)-targetOf(a);
+  if(delta!==0){
+   if(a.meBalance!=null&&a.meBalance!==0)a.balanceOffset=(a.balanceOffset||0)-delta;
+   else{a.meBalance=null;delete a.meBalanceDate;
+    a.initialBalance=(a.initialBalance||0)-delta}
+  }
+ }
+ const mismatched=[...accs.values()].filter(a=>
+  accBalance(a)!==targetOf(a)).map(a=>a.name);
+ data.transactions.sort((a,b)=>a.date<b.date?-1:1);
+ if(!data.cashCsvImports.includes(imp.id))data.cashCsvImports.push(imp.id);
+ const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
+  importedByAccount,createdAccounts,addedCategories:[...new Set(addedCategories)],
+  balanceMatched:mismatched.length===0,mismatched};
+ data.cashCsvImportResult=result;
  return result;
 }
 /* アカウント明細の初期化（同期ペイロードの accountReset、一度だけ適用）。
@@ -1728,7 +1856,7 @@ function mergeSyncTxBalances(sync,onlyNames){
  /* 財布・現金等で古いME残高0が初期残高を潰している場合は外す
     （同期残高に含まれていない分だけ。設定・明細は触らない） */
  for(const a of data.accounts){
-  if(["財布","現金","チップ","日払い"].includes(a.name)&&
+  if(["財布","現金","チップ","日払い","交通費"].includes(a.name)&&
      !balSum.has(a.id)&&a.meBalance===0&&a.initialBalance){
    a.meBalance=null;delete a.meBalanceDate;
   }
@@ -1769,6 +1897,7 @@ function mergeSync(sync){
  if(restore){added+=restore.added;updated+=restore.updated}
  const paypayCsv=safe("paypayCsvImport",()=>applyPaypayCsvImport(sync.paypayCsvImport),null);
  const paypayOfficial=safe("paypayOfficialImport",()=>applyPaypayOfficialImport(sync.paypayOfficialImport),null);
+ const cashCsv=safe("cashCsvImport",()=>applyCashCsvImport(sync.cashCsvImport),null);
  // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
  // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
  const pointSum=new Map();
@@ -1804,7 +1933,7 @@ function mergeSync(sync){
    data[k]={...data[k],data:undefined,pruned:true};
  }
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,paypayCsv,
-  paypayOfficial,debitCorrected,webTransfers,fixedTransferSeed,debitTransfers,balanceFix};
+  paypayOfficial,cashCsv,debitCorrected,webTransfers,fixedTransferSeed,debitTransfers,balanceFix};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1841,6 +1970,7 @@ window.tapSync=async()=>{
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.paypayOfficial)toast("PayPay CSVを取り込みました（"+r.paypayOfficial.imported+"件）",4000);
+  else if(r.cashCsv)toast("現金系の過去分を取り込みました（"+r.cashCsv.imported+"件）",4000);
   else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
   else if(r.balanceFix)toast("残高・負債を合わせました",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
@@ -1876,6 +2006,7 @@ async function autoSync(force){
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.paypayOfficial)toast("PayPay CSVを取り込みました（"+r.paypayOfficial.imported+"件）",4000);
+  else if(r.cashCsv)toast("現金系の過去分を取り込みました（"+r.cashCsv.imported+"件）",4000);
   else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
   else if(r.balanceFix)toast("残高・負債を合わせました",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
@@ -2150,7 +2281,7 @@ function accBalance(a){
  /* 財布・現金等の手入力現金アカウントはME連携の残高一覧に来ない。
     古いME残高0が残っていると初期残高を入れても無視されて0円表示に
     なるため、その場合は初期残高＋明細で数える（2027-01-01 直輝の指摘） */
- const cashLike=["財布","現金","チップ","日払い"].includes(a.name);
+ const cashLike=["財布","現金","チップ","日払い","交通費"].includes(a.name);
  if(a.meBalance!=null&&!(cashLike&&a.meBalance===0&&a.initialBalance))
   return a.meBalance+manual+(a.balanceOffset||0);
  const all=data.transactions
@@ -3142,7 +3273,7 @@ window.saveAcc=()=>{
  a.initialBalance=Number(f.initialBalance)||0;
  /* 財布・現金等の手入力現金は初期残高の手編集を正とし、古いME残高0で
     潰れないよう外す（銀行・カードのME残高は従来通り上書きしない） */
- if(["財布","現金","チップ","日払い"].includes(name)&&a.meBalance!=null){
+ if(["財布","現金","チップ","日払い","交通費"].includes(name)&&a.meBalance!=null){
   a.meBalance=null;delete a.meBalanceDate;
  }
  a.excludeAsset=!!f.excludeAsset;
@@ -3626,6 +3757,9 @@ function viewSettings(){
   data.paypayOfficialImportResult.imported+'件（置き換え'+data.paypayOfficialImportResult.replaced+
   '件・重複除外'+data.paypayOfficialImportResult.duplicates+'件・残高'+
   (data.paypayOfficialImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
+ (data.cashCsvImportResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">現金系CSV取り込み：'+
+  data.cashCsvImportResult.imported+'件（重複除外'+data.cashCsvImportResult.duplicates+'件・残高'+
+  (data.cashCsvImportResult.balanceMatched?"一致":"不一致")+'）</p>':"")+
  (data.accountDeleteResult?'<p class="mut" style="font-size:12px;margin:6px 4px 0">アカウント削除：'+
   esc((data.accountDeleteResult.removed||[]).join("・")||"対象なし")+
   '（明細は三井住友カードへ移動・他アカウント残高'+
