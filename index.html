@@ -1846,8 +1846,9 @@ function learnedSyncRule(s){
  if(memo.includes("シーシャ")||memo.includes("カラオケ"))return{categoryName:"趣味娯楽"};
  /* PayPay系列の未分類（2027-01-01 名前をネット検索して当てはめ）。
     コンビニ→外食、カラオケ・普通のホテル・飲食店以外の施設→趣味娯楽、
-    ドラッグストア→日用品。ビーンズ中山・PORKCHOP GARAGE SUPP・
-    ボディピアス専門店 凛は分からないため未分類のまま（聞く対象）。 */
+    ドラッグストア→日用品、スーパー→食費（ビーンズ中山は直輝指定で食費）。
+    PORKCHOP GARAGE SUPP（アパレル・雑貨＋カフェ）とボディピアス専門店 凛
+    （アクセサリー）は服。APPLE COM BILL返品はJR返品と同じく返済。 */
  if(["セブン-イレブン","ローソン","ファミリーマート","ミニストップ",
    "Uber Eats","Uber One","すき家","一蘭","博多ラーメン","壱鵠堂","伝丸",
    "ビッグボーイ","山岡家","マクドナルド","牡蠣ノ屋",
@@ -1864,6 +1865,13 @@ function learnedSyncRule(s){
  if(memo.includes("回収事務手数料"))return{categoryName:"手数料"};
  if(memo.includes("運転免許センター"))return{categoryName:"車"};
  if(memo.toUpperCase().includes("TIKTOK SHOP"))return{categoryName:"服"};
+ if(["ビーンズ中山","東急ストア","マルエツ","まいばすけっと","業務スーパー",
+   "食品館あおば","ロピア","ヤオコー","ベルク","サミットストア"]
+   .some(k=>memo.includes(k)))return{categoryName:"食費"}; // スーパー→食費
+ if(memo.toUpperCase().includes("PORKCHOP GARAGE")||memo.includes("ボディピアス専門店"))
+  return{categoryName:"服"};
+ if(s.type==="income"&&memo.toUpperCase().includes("APPLE COM BILL")&&memo.includes("返品"))
+  return{categoryName:"返済"};
  const m=memo.match(/^(?:パソコン振込|振込|CT)\s+([ァ-ヶー]+)\s+([ァ-ヶー]+)$/);
  if(m&&!(m[1]==="クリハラ"&&m[2]==="ナオキ"))return{categoryName:"返済"};
  return null;
@@ -1876,7 +1884,8 @@ function applyLearnedCategoryRules(){
  let changed=0;
  for(const t of data.transactions){
   if(t.edited||t.source==="manual"||t.type==="transfer")continue;
-  if(t.categoryName&&t.categoryName!=="未分類")continue;
+  if(t.categoryName&&t.categoryName!=="未分類"&&
+     catByName(t.categoryName,t.type==="income"?"income":"expense"))continue;
   const rule=learnedSyncRule({memo:t.memo||"",type:t.type,
    accountName:t.accountName||""});
   if(!rule||!rule.categoryName)continue;
