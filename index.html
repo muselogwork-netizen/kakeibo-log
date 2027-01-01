@@ -1783,12 +1783,14 @@ function applyBalanceFix(fix){
 /* 直輝が教えたカテゴリ分け（2027-01-01「記憶して毎回これでやってな」）。
    同期のたびに既存明細にも同じ分け方を適用する。sync.py 側にも同じ
    ルール（learned_rule）がある。手入力・手編集した明細は触らない。
-   グランベリーパーク・ビブレは確定できないため自動で決めず未分類の
-   まま残す（毎回聞く対象）。誰かの名前の口座への送金・振込と、
+   グランベリーパーク・ビブレは服（2027-01-01 直輝の指示）。ただし
+   「ゴンチャ …グランベリーパーク」のように店名が分かる分は外食を優先。
+   誰かの名前の口座への送金・振込と、
    誰かからの振込は支出／収入の返済。 */
 function learnedSyncRule(s){
  const memo=(s.memo||"").trim(),inst=s.accountName||"";
- if(memo.includes("グランベリーパーク")||memo.includes("ビブレ"))return{ask:true};
+ if(memo.includes("ゴンチャ")||memo.includes("松屋"))return{categoryName:"外食"};
+ if(memo.includes("グランベリーパーク")||memo.includes("ビブレ"))return{categoryName:"服"};
  if(s.transferFromAccountName!==undefined||s.transferToAccountName!==undefined)
   return{transfer:true,fromName:s.transferFromAccountName||null,
    toName:s.transferToAccountName||null,linkTo:!!s.transferLinkTo};
@@ -1891,8 +1893,7 @@ function mergeSyncTxBalances(sync,onlyNames){
      相手アカウントには紐付けず名前だけ持つ */
   const rule=learnedSyncRule(s);
   let ruleFrom=null,ruleTo=null,ruleToName=null;
-  if(rule&&rule.ask){sExcluded=false;if(sType==="transfer")sType="expense"}
-  else if(rule&&rule.transfer){
+  if(rule&&rule.transfer){
    sType="transfer";sExcluded=true;
    ruleFrom=rule.fromName?accByName(rule.fromName):null;
    ruleTo=rule.linkTo&&rule.toName?accByName(rule.toName):null;
@@ -1900,7 +1901,7 @@ function mergeSyncTxBalances(sync,onlyNames){
   }else if(rule&&rule.categoryName){sType=s.type==="income"?"income":"expense";sExcluded=false}
   const learned=data.descMap[s.memo];
   const catName=(sType==="transfer"||sExcluded)?null:
-   (rule&&rule.ask?null:rule&&rule.categoryName?rule.categoryName:(learned||s.categoryName));
+   (rule&&rule.categoryName?rule.categoryName:(learned||s.categoryName));
   const cat=catName?catByName(catName,sType==="income"?"income":"expense"):null;
   const txAcc=(rule&&rule.transfer)?ruleFrom:acc;
   const txAccName=(rule&&rule.transfer)?(ruleFrom?ruleFrom.name:(rule.fromName||"")):accName;
