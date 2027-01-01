@@ -437,6 +437,7 @@ const P={
  star:'<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5z"/>',
  tag:'<path d="M3.5 12.5v-9h9L21 12l-8.5 8.5L3.5 12.5z"/><circle cx="8" cy="8" r="1.4"/>',
  borrow:'<rect x="3" y="7" width="15" height="10" rx="2"/><circle cx="10.5" cy="12" r="2.6"/><path d="M21 12h-4.5M18.8 9.8L16.6 12l2.2 2.2"/>',
+ fee:'<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5L8.5 15.5"/><circle cx="9" cy="9" r="1.6"/><circle cx="15" cy="15" r="1.6"/>',
  question:'<circle cx="12" cy="12" r="8.5"/><path d="M9.8 9.5A2.4 2.4 0 1 1 12 12v1.5"/><path d="M12 17h.01"/>',
  wallet:'<path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6"/><circle cx="16.5" cy="14.5" r="1.2" fill="currentColor" stroke="none"/>',
  cash:'<rect x="3" y="7" width="18" height="10" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6.2 10h.01M17.8 14h.01"/>',
@@ -453,7 +454,7 @@ const P={
  navPie:'<path d="M12 3.5A8.5 8.5 0 1 0 20.5 12H12V3.5z"/><path d="M15 3.8A8.5 8.5 0 0 1 20.2 9H15V3.8z"/>',
  navGear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
 };
-const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow"};
+const CAT_ICON_BY_NAME={"外食":"plate","食費":"fork","通勤費":"train","交通費":"bus","健康美容":"lotus","趣味娯楽":"plane","服":"shirt","日用品":"sofa","女遊び":"heart","車":"car","税金":"yen","医療":"medical","仕事":"briefcase","株式投資":"chart","プレゼント":"gift","学習":"book","ギャンブル":"dice","返済":"repay","貸付":"lend","調整":"sliders","煙草":"cigarette","給与":"banknote","チップ":"coinbag","経費":"receipt","ポイント付与":"star","メルカリ":"tag","借入":"borrow","手数料":"fee"};
 /* アイコンレジストリ: 新しいアイコンは上の P にパスを1行足し、下の ICON_META に
    [キー,"表示名","グループ"] を1行足すだけで、アカウント追加・編集のアイコン一覧に自動で並ぶ。
    ICON_META に無い P のキーも一覧には出る（表示名はキー名）。Museが生成して追加する時もこの2か所だけ触る。 */
@@ -467,7 +468,7 @@ const ICON_META=[
  ["heart","ハート","カテゴリ"],["car","車","カテゴリ"],["medical","医療","カテゴリ"],["briefcase","仕事","カテゴリ"],
  ["gift","プレゼント","カテゴリ"],["book","学習","カテゴリ"],["dice","ギャンブル","カテゴリ"],["repay","返済","カテゴリ"],
  ["lend","貸付","カテゴリ"],["borrow","借入","カテゴリ"],["sliders","調整","カテゴリ"],["cigarette","煙草","カテゴリ"],
- ["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
+ ["fee","手数料","カテゴリ"],["receipt","レシート","カテゴリ"],["star","ポイント","カテゴリ"],["tag","タグ","カテゴリ"],["question","未分類","カテゴリ"],
  ["search","検索","その他"],["sync","同期","その他"],
 ];
 function iconRegistry(){
@@ -500,7 +501,7 @@ function accIcon(a){if(!a)return svgIcon("bank");
  const key=P[a.icon]?a.icon:accIconKeyByName(a.name);
  return svgIcon(key)}
 function migrateAccIcons(){for(const a of data.accounts||[])a.icon=P[a.icon]?a.icon:accIconKeyByName(a.name)}
-const EXP_CATS=[["外食","plate"],["食費","fork"],["通勤費","train"],["交通費","bus"],["健康美容","lotus"],["趣味娯楽","plane"],["服","shirt"],["日用品","sofa"],["女遊び","heart"],["車","car"],["税金","yen"],["医療","medical"],["仕事","briefcase"],["株式投資","chart"],["プレゼント","gift"],["学習","book"],["ギャンブル","dice"],["返済","repay"],["貸付","lend"],["調整","sliders"],["煙草","cigarette"]];
+const EXP_CATS=[["外食","plate"],["食費","fork"],["通勤費","train"],["交通費","bus"],["健康美容","lotus"],["趣味娯楽","plane"],["服","shirt"],["日用品","sofa"],["女遊び","heart"],["車","car"],["税金","yen"],["医療","medical"],["仕事","briefcase"],["株式投資","chart"],["プレゼント","gift"],["学習","book"],["ギャンブル","dice"],["返済","repay"],["貸付","lend"],["調整","sliders"],["煙草","cigarette"],["手数料","fee"]];
 const INC_CATS=[["給与","banknote"],["チップ","coinbag"],["経費","receipt"],["ポイント付与","star"],["メルカリ","tag"],["ギャンブル","dice"],["株式投資","chart"],["借入","borrow"],["返済","repay"],["税金","yen"],["調整","sliders"]];
 function defaultData(){return{
  version:1,
@@ -681,7 +682,7 @@ function txCategoryName(t){const c=catById(t.categoryId);return c?c.name:(t.cate
 function txTitle(t){ // 明細行の見出し。振替は経路（元→先）だけ、カテゴリは出さない
  if(t.type==="transfer"){
   const src=accById(t.accountId),dst=accById(t.toAccountId);
-  if(src||dst)return (src?src.name:(t.accountName||""))+" → "+(dst?dst.name:"");
+  if(src||dst||t.toAccountName)return (src?src.name:(t.accountName||""))+" → "+(dst?dst.name:(t.toAccountName||""));
   return t.memo||"振替";
  }
  if(t.excluded)return t.memo||"振替";
@@ -1778,7 +1779,48 @@ function applyBalanceFix(fix){
  data.balanceFixResult=result;
  return result;
 }
+/* 直輝が教えたカテゴリ分け（2027-01-01「記憶して毎回これでやってな」）。
+   同期のたびに既存明細にも同じ分け方を適用する。sync.py 側にも同じ
+   ルール（learned_rule）がある。手入力・手編集した明細は触らない。
+   グランベリーパーク・ビブレは確定できないため自動で決めず未分類の
+   まま残す（毎回聞く対象）。誰かの名前の口座への送金・振込と、
+   誰かからの振込は支出／収入の返済。 */
+function learnedSyncRule(s){
+ const memo=(s.memo||"").trim(),inst=s.accountName||"";
+ if(memo.includes("グランベリーパーク")||memo.includes("ビブレ"))return{ask:true};
+ if(s.transferFromAccountName!==undefined||s.transferToAccountName!==undefined)
+  return{transfer:true,fromName:s.transferFromAccountName||null,
+   toName:s.transferToAccountName||null,linkTo:!!s.transferLinkTo};
+ if(s.type==="expense"&&inst==="三井住友銀行"&&(memo==="PAYPAY"||memo==="ペイペイ"))
+  return{transfer:true,fromName:inst,toName:"PayPay残高",linkTo:false};
+ if(s.type==="income"&&/^カード \(\d+\)$/.test(memo))
+  return{transfer:true,fromName:"現金",toName:inst,linkTo:true};
+ if(s.type==="income"&&memo==="クリハラ ナオキ")
+  return{transfer:true,fromName:null,toName:inst,linkTo:true};
+ if(memo==="物販"&&inst.includes("Suica"))return{categoryName:"外食"}; // 外食費
+ if(s.type==="income"&&["振込 ド)マツスルエンタ-テイメント",
+   "振込 シンヨコハマ スシチリキ","振込サービス TIKTOK"].includes(memo))
+  return{categoryName:"給与"};
+ if(/^AF(中山|関内)/.test(memo))return{categoryName:"健康美容"};
+ if(s.type==="expense"&&memo.startsWith("SMBC(シンセイF"))return{categoryName:"返済"};
+ if(memo.includes("温泉"))return{categoryName:"趣味娯楽"};
+ if(memo==="李さんの台所")return{categoryName:"外食"};
+ if(memo==="株式会社フランシス")return{categoryName:"女遊び"}; // ラブホ
+ if(memo.startsWith("X DEVELOPER PLATFORM"))return{categoryName:"仕事"};
+ if(memo==="カード手数料")return{categoryName:"手数料"};
+ const m=memo.match(/^(?:パソコン振込|振込|CT)\s+([ァ-ヶー]+)\s+([ァ-ヶー]+)$/);
+ if(m&&!(m[1]==="クリハラ"&&m[2]==="ナオキ"))return{categoryName:"返済"};
+ return null;
+}
+/* 手数料カテゴリを一度だけ作る（直輝が後で消したら復活させない） */
+function ensureLearnedCategories(){
+ if(data.learnedRulesV1)return;
+ if(!catByName("手数料","expense"))
+  data.categories.expense.push({id:"cat_e_手数料",name:"手数料",icon:"fee"});
+ data.learnedRulesV1=true;
+}
 function mergeSyncTxBalances(sync,onlyNames){
+ ensureLearnedCategories();
  let added=0,updated=0;
  const byMe=new Map(data.transactions.filter(t=>t.meId).map(t=>[t.meId,t]));
  const deletedMeIds=new Set(data.deletedTxMeIds||[]);
@@ -1802,9 +1844,26 @@ function mergeSyncTxBalances(sync,onlyNames){
      !sMemo.toUpperCase().includes("PAYPAY")){
    sType="expense";sExcluded=false;
   }
+  /* 学習ルール（直輝が教えた分け方）はMEカテゴリ・旧学習より優先する。
+     振替分は経路を持ち、残高はME残高・既存取り込みに反映済みのため
+     両側とも残高計算から除く（残高は変わらない）。
+     PayPayチャージは公式CSV取り込み分と二重表示にならないよう
+     相手アカウントには紐付けず名前だけ持つ */
+  const rule=learnedSyncRule(s);
+  let ruleFrom=null,ruleTo=null,ruleToName=null;
+  if(rule&&rule.ask){sExcluded=false;if(sType==="transfer")sType="expense"}
+  else if(rule&&rule.transfer){
+   sType="transfer";sExcluded=true;
+   ruleFrom=rule.fromName?accByName(rule.fromName):null;
+   ruleTo=rule.linkTo&&rule.toName?accByName(rule.toName):null;
+   ruleToName=rule.toName||null;
+  }else if(rule&&rule.categoryName){sType=s.type==="income"?"income":"expense";sExcluded=false}
   const learned=data.descMap[s.memo];
-  const catName=(sType==="transfer"||sExcluded)?null:(learned||s.categoryName); // 振替にカテゴリは付けない
+  const catName=(sType==="transfer"||sExcluded)?null:
+   (rule&&rule.ask?null:rule&&rule.categoryName?rule.categoryName:(learned||s.categoryName));
   const cat=catName?catByName(catName,sType==="income"?"income":"expense"):null;
+  const txAcc=(rule&&rule.transfer)?ruleFrom:acc;
+  const txAccName=(rule&&rule.transfer)?(ruleFrom?ruleFrom.name:(rule.fromName||"")):accName;
   const ex=byMe.get(s.meId);
   if(ex){
    if(ex.cardDebitKey&&!ex.edited){
@@ -1813,12 +1872,18 @@ function mergeSyncTxBalances(sync,onlyNames){
    }else if(!ex.edited&&ex.source!=="manual"){ // 手入力・編集済み明細は同期で一切触らない
     ex.date=s.date;ex.amount=s.amount;ex.type=sType;ex.excluded=sExcluded;
     ex.categoryId=cat?cat.id:null;ex.categoryName=catName||null;
-    ex.accountId=acc?acc.id:null; ex.accountName=accName;
+    ex.accountId=txAcc?txAcc.id:null; ex.accountName=txAccName;
+    ex.toAccountId=ruleTo?ruleTo.id:null;
+    ex.toAccountName=ruleTo?ruleTo.name:ruleToName;
+    if(rule&&rule.transfer){ex.balanceNeutralFrom=true;ex.balanceNeutralTo=true}
+    else{delete ex.balanceNeutralFrom;delete ex.balanceNeutralTo}
     ex.subAccountName=s.accountName===NONE_ACC?null:(s.subAccountName||null); ex.memo=s.memo; updated++;
    }
   }else{
    data.transactions.push({id:s.id,meId:s.meId,date:s.date,type:sType,amount:s.amount,
-    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:acc?acc.id:null,accountName:accName,
+    categoryId:cat?cat.id:null,categoryName:catName||null,accountId:txAcc?txAcc.id:null,accountName:txAccName,
+    toAccountId:ruleTo?ruleTo.id:null,toAccountName:ruleTo?ruleTo.name:ruleToName,
+    balanceNeutralFrom:!!(rule&&rule.transfer),balanceNeutralTo:!!(rule&&rule.transfer),
     subAccountName:s.accountName===NONE_ACC?null:(s.subAccountName||null),memo:s.memo,
     source:"me",meCategory:s.meCategory,meSubcategory:s.meSubcategory,excluded:sExcluded,edited:false});
    added++;
@@ -3447,8 +3512,8 @@ function accTxRow(a,t,balAfter){
  let icon,title,sub;
  if(t.type==="transfer"){
   const src=accById(t.accountId),dst=accById(t.toAccountId);
-  icon=accIcon(src);title=src?src.name:"振替";
-  sub="→ "+(dst?dst.name:"")+(t.memo?" | "+t.memo:"");
+  icon=accIcon(src);title=src?src.name:(t.accountName||"振替");
+  sub="→ "+(dst?dst.name:(t.toAccountName||""))+(t.memo?" | "+t.memo:"");
  }else if(isTra){
   icon=svgIcon("repay");title=t.memo||"振替";sub="";
  }else{
