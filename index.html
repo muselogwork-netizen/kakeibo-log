@@ -1844,11 +1844,48 @@ function learnedSyncRule(s){
  if(memo==="ChargeSPOT")return{categoryName:"日用品"};
  if(memo.includes("草津温泉スキー場")||memo.includes("オンセン"))return{categoryName:"趣味娯楽"};
  if(memo.includes("シーシャ")||memo.includes("カラオケ"))return{categoryName:"趣味娯楽"};
+ /* PayPay系列の未分類（2027-01-01 名前をネット検索して当てはめ）。
+    コンビニ→外食、カラオケ・普通のホテル・飲食店以外の施設→趣味娯楽、
+    ドラッグストア→日用品。ビーンズ中山・PORKCHOP GARAGE SUPP・
+    ボディピアス専門店 凛は分からないため未分類のまま（聞く対象）。 */
+ if(["セブン-イレブン","ローソン","ファミリーマート","ミニストップ",
+   "Uber Eats","Uber One","すき家","一蘭","博多ラーメン","壱鵠堂","伝丸",
+   "ビッグボーイ","山岡家","マクドナルド","牡蠣ノ屋",
+   "ケンタッキーフライドチキン","たいかん亭","スターバックス","駅弁屋",
+   "ファイヤーバーグ","とろけるハンバーグ"].some(k=>memo.includes(k)))
+  return{categoryName:"外食"};
+ if(["まねきねこ","ノボロック","快活CLUB","三井ガーデンホテル",
+   "レックスイン","ホテルノース志賀"].some(k=>memo.includes(k)))
+  return{categoryName:"趣味娯楽"};
+ if(["ココカラファイン","マツモトキヨシ","スギ薬局","スギドラッグ",
+   "サンドラッグ"].some(k=>memo.includes(k)))return{categoryName:"日用品"};
+ if(memo.includes("宝くじ"))return{categoryName:"ギャンブル"};
+ if(memo.includes("タクシー車内決済"))return{categoryName:"交通費"};
+ if(memo.includes("回収事務手数料"))return{categoryName:"手数料"};
+ if(memo.includes("運転免許センター"))return{categoryName:"車"};
+ if(memo.toUpperCase().includes("TIKTOK SHOP"))return{categoryName:"服"};
  const m=memo.match(/^(?:パソコン振込|振込|CT)\s+([ァ-ヶー]+)\s+([ァ-ヶー]+)$/);
  if(m&&!(m[1]==="クリハラ"&&m[2]==="ナオキ"))return{categoryName:"返済"};
  return null;
 }
 /* 手数料カテゴリを一度だけ作る（直輝が後で消したら復活させない） */
+/* 取り込み済み明細（PayPay公式CSV等）の未分類にも学習ルールを当てる。
+   手入力・手編集した明細は触らない。分からない店名は未分類のまま。 */
+function applyLearnedCategoryRules(){
+ ensureLearnedCategories();
+ let changed=0;
+ for(const t of data.transactions){
+  if(t.edited||t.source==="manual"||t.type==="transfer")continue;
+  if(t.categoryName&&t.categoryName!=="未分類")continue;
+  const rule=learnedSyncRule({memo:t.memo||"",type:t.type,
+   accountName:t.accountName||""});
+  if(!rule||!rule.categoryName)continue;
+  const cat=catByName(rule.categoryName,t.type==="income"?"income":"expense");
+  if(!cat)continue;
+  t.categoryId=cat.id;t.categoryName=cat.name;changed++;
+ }
+ return changed;
+}
 function ensureLearnedCategories(){
  if(!data.learnedRulesV1){
   if(!catByName("手数料","expense"))
@@ -2010,6 +2047,7 @@ function mergeSync(sync){
  const paypayCsv=safe("paypayCsvImport",()=>applyPaypayCsvImport(sync.paypayCsvImport),null);
  const paypayOfficial=safe("paypayOfficialImport",()=>applyPaypayOfficialImport(sync.paypayOfficialImport),null);
  const cashCsv=safe("cashCsvImport",()=>applyCashCsvImport(sync.cashCsvImport),null);
+ safe("learnedCategories",()=>applyLearnedCategoryRules(),0);
  // ポイント残高は取り消しの後に、前の名前・見た目の独立アカウントへ入れる
  // （カード残高には合算しない。資産非計上なので総資産・負債に入らない）
  const pointSum=new Map();
