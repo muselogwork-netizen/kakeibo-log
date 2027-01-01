@@ -11,7 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 /* 色使い: 黒・白・青が基本（支出=赤、収入=青、固定予定=緑、振替=白）。
-   アイコンは白単色。資産非計上タグは白黒。 */
+   アイコンは白単色。資産非計上タグはダークグレー地にライトグレー文字。 */
 :root{--bg:#000;--card:#161618;--card2:#2a2a2d;--ink:#fff;--mut:#a1a1a8;--line:#333336;
 --green:#30d158;--red:#ff453a;--blue:#0a84ff;--orange:#ff9f0a;--accent:#0a84ff;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -319,7 +319,7 @@ img,svg,table{max-width:100%}
 .row .main.acc-main{display:flex;align-items:center;gap:8px}
 .acc-name-wrap{flex:1;min-width:0}
 .acc-ex-tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;
- background:#fff;color:#000;font-size:11.5px;font-weight:600;vertical-align:1px}
+ background:#2c2c2e;color:#c7c7cc;font-size:11.5px;font-weight:600;vertical-align:1px}
 /* 非計上でも薄くせず白字のまま */
 .row.acc-excluded .ic,.row.acc-excluded .main,.row.acc-excluded .name{color:#fff;opacity:1}
 /* アカウント追加・編集（毎日家計簿風カード行） */
