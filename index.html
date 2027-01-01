@@ -965,8 +965,10 @@ function applyCsvImport(imp){
    （2027-01-01 直輝の指示）。以前のCSV取り込み取り消しとは別扱いで、
    PayPayカード・PayPay残高・PayPayポイントの全期間だけを入れる。
    無いアカウントは作る（PayPayポイントは資産計上オフ）。
-   既存アカウントの残高は取り込み前と変えず、新規アカウントは
-   チャージ等の相手側明細がCSVに無いため最終残高0に合わせる。 */
+   毎日家計簿CSVには振替（PayPay残高へのチャージ、PayPayカードの
+   返済等）と初期残高が書き出されていないため、CSV明細の合計だけでは
+   最終残高にならない。spec.finalBalance（確認済みの最終残高・負債）が
+   ある分はそこへ合わせ、無い分は取り込み前の残高（新規は0）を保つ。 */
 function applyPaypayCsvImport(imp){
  if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
  if(!Array.isArray(data.paypayCsvImports))data.paypayCsvImports=[];
@@ -1038,17 +1040,21 @@ function applyPaypayCsvImport(imp){
   if(s.csvUuid)seenUuid.add(s.csvUuid);
   imported++;importedByAccount[s.accountName]=(importedByAccount[s.accountName]||0)+1;
  }
- // 既存アカウントは取り込み前の残高へ戻し、新規アカウントは0に合わせる
+ // 最終残高の指定がある分はそこへ合わせ、それ以外は取り込み前の
+ // 残高へ戻す（新規アカウントは0）。隣のアカウントは変えない
+ const finalByName=new Map(specs.filter(s=>typeof s.finalBalance==="number")
+  .map(s=>[s.name,s.finalBalance]));
+ const targetOf=a=>finalByName.has(a.name)?finalByName.get(a.name):
+  (before.has(a.id)?before.get(a.id):0);
  for(const a of data.accounts){
-  const target=before.has(a.id)?before.get(a.id):0;
-  const delta=accBalance(a)-target;
+  const delta=accBalance(a)-targetOf(a);
   if(delta!==0){
    if(a.meBalance!=null)a.balanceOffset=(a.balanceOffset||0)-delta;
    else a.initialBalance=(a.initialBalance||0)-delta;
   }
  }
  const mismatched=data.accounts.filter(a=>
-  accBalance(a)!==(before.has(a.id)?before.get(a.id):0)).map(a=>a.name);
+  accBalance(a)!==targetOf(a)).map(a=>a.name);
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  if(!data.paypayCsvImports.includes(imp.id))data.paypayCsvImports.push(imp.id);
  const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
@@ -1448,6 +1454,33 @@ function applyAccountRestore(restore,sync){
  const r=mergeSyncTxBalances(sync,names); // 対象分だけ再マージ
  return{id:restore.id,accounts:[...names],added:r.added,updated:r.updated};
 }
+/* 最終残高・負債の一度だけ合わせ（同期ペイロードの balanceFix）。
+   CSV取り込みで0円に相殺された分など、確認済みの最終残高へ
+   初期残高／調整額だけで合わせる。明細・アカウントは消さない・作らない。
+   対象外のアカウントは触らない。適用済みIDで再実行しないため、
+   その後の手入力で残高は通常通り動く。 */
+function applyBalanceFix(fix){
+ if(!fix||!fix.id||!Array.isArray(fix.targets))return null;
+ if(!Array.isArray(data.balanceFixes))data.balanceFixes=[];
+ if(data.balanceFixes.includes(fix.id))return null;
+ const applied=[];
+ for(const t of fix.targets){
+  if(!t||!t.name||typeof t.amount!=="number")continue;
+  const a=accByName(t.name);if(!a)continue; // 無ければ作らない
+  const delta=accBalance(a)-t.amount;
+  if(delta!==0){
+   if(a.meBalance!=null)a.balanceOffset=(a.balanceOffset||0)-delta;
+   else a.initialBalance=(a.initialBalance||0)-delta;
+  }
+  applied.push({name:a.name,amount:t.amount,balance:accBalance(a)});
+ }
+ if(!applied.length)return null; // 対象が無ければ適用済みにしない
+ data.balanceFixes.push(fix.id);
+ const result={id:fix.id,at:new Date().toISOString(),applied,
+  matched:applied.every(x=>x.balance===x.amount)};
+ data.balanceFixResult=result;
+ return result;
+}
 function mergeSyncTxBalances(sync,onlyNames){
  let added=0,updated=0;
  const byMe=new Map(data.transactions.filter(t=>t.meId).map(t=>[t.meId,t]));
@@ -1514,11 +1547,20 @@ function mergeSyncTxBalances(sync,onlyNames){
   balSum.set(a.id,cur);
  }
  for(const[id,v]of balSum){const a=accById(id);a.meBalance=v.sum;a.meBalanceDate=v.date;delete a._balDate}
- /* ME Webで確認した残高（財布・現金等、連携に来ない分）の取り込み。
-    既にあるアカウントだけに反映し、アカウントは作らない・消さない */
+ /* ME Web等で確認した残高（財布・現金等、連携に来ない分）の取り込み。
+    既にあるアカウントだけに反映し、アカウントは作らない・消さない。
+    amountはその日時点の最終残高。手入力・CSV明細分（manual）が
+    accBalanceで上乗せされるため、調整額で相殺して最終残高を
+    amountちょうどにする（相殺しないと現金54万円が明細分ずれる）。
+    同じ日付分は一度だけ適用する。毎回適用すると、その後の手入力が
+    毎回相殺されて残高が動かなくなるため。 */
  for(const b of sync.webBalances||[]){
   const a=accByName(b.name);if(!a)continue;
-  a.meBalance=b.amount;a.meBalanceDate=b.date||a.meBalanceDate;a.balanceOffset=0;
+  if(b.date&&a.webBalanceDate&&b.date<=a.webBalanceDate)continue;
+  a.meBalance=b.amount;a.meBalanceDate=b.date||a.meBalanceDate;
+  a.webBalanceDate=b.date||a.webBalanceDate;
+  const delta=accBalance(a)-b.amount;
+  if(delta!==0)a.balanceOffset=(a.balanceOffset||0)-delta;
  }
  /* 財布・現金等で古いME残高0が初期残高を潰している場合は外す
     （同期残高に含まれていない分だけ。設定・明細は触らない） */
@@ -1588,6 +1630,8 @@ function mergeSync(sync){
  const webTransfers=safe("webTransfers",()=>applyWebTransfers(sync),null);
  const fixedTransferSeed=safe("fixedTransferSeed",()=>applyFixedTransferSeed(sync),null);
  const debitTransfers=safe("cardDebitTransfers",()=>ensureCardDebitTransfers(),null);
+ // 最終残高合わせは最後に実行し、同じ同期内の他処理でずれないようにする
+ const balanceFix=safe("balanceFix",()=>applyBalanceFix(sync.balanceFix),null);
  // 内部バックアップの全体スナップショットはデータ容量を数MBに膨らませ、
  // localStorage／クラウド保存の失敗で同期結果が次回起動時に消える原因になる。
  // 明細・アカウント自体は触らず、スナップショット本体だけ落とす
@@ -1596,7 +1640,7 @@ function mergeSync(sync){
    data[k]={...data[k],data:undefined,pruned:true};
  }
  return{added,updated,csvImported:csv?csv.imported:0,csv,reset,del,dedupe,remove,restore,paypayCsv,
-  debitCorrected,webTransfers,fixedTransferSeed,debitTransfers};
+  debitCorrected,webTransfers,fixedTransferSeed,debitTransfers,balanceFix};
 }
 /* 同期データは公開ファイルに置かず、Supabaseのkakeibo_sync（本人のみselect可）から読む。
    Muse側sync.pyがトークン認証付きRPCで書き込む。 */
@@ -1633,6 +1677,7 @@ window.tapSync=async()=>{
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
+  else if(r.balanceFix)toast("残高・負債を合わせました",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   // 入力中（モーダル表示中）は画面を作り直さないので入力内容は消えない。
   // 引き落とし額の内訳は表示専用なので、遅れて反映された先月分をすぐ加算して開き直す
@@ -1666,6 +1711,7 @@ async function autoSync(force){
   else if(r.del)toast(((r.del.removed||[]).join("・")||"対象")+"を削除しました",4000);
   else if(r.reset)toast("楽天カード・PayPay残高を初期化しました（"+r.reset.deletedTotal+"件削除）",4000);
   else if(r.paypayCsv)toast("PayPay分を取り込みました（"+r.paypayCsv.imported+"件）",4000);
+  else if(r.balanceFix)toast("残高・負債を合わせました",4000);
   else if(r.csv)toast("毎日家計簿の明細を取り込みました（"+r.csv.imported+"件）",4000);
   else if(first&&r.added)toast("過去分を取り込みました");
   showSyncInd("同期しました",1400);
