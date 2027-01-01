@@ -802,24 +802,42 @@ function fixedIcon(f){
  if(f&&P[f.icon])return svgIcon(f.icon);
  return catIcon(catByName(f?f.categoryName:null,f?f.type:null));
 }
-const FIXED_KEYS={"iCloud":["APPLE","ICLOUD"],"タイムズカーシェア":["タイムズ"],"UQモバイル":["UQ"],
+const FIXED_KEYS={"iCloud":["APPLE","ICLOUD"],"タイムズカーシェア":["タイムズ"],
+ "UQモバイル":["UQ","UQMOBILE","KDDI","ユーキューモバイル"],
  "Amazonプライム":["AMAZONプライム","プライム"],"エニタイムフィットネス":["エニタイム","ANYTIME"],
  "Claude":["CLAUDE","ANTHROPIC"],"Spotify":["SPOTIFY"],"Nintendo Online":["NINTENDO"],
  "国民健康保険料":["コクホ","国民健康保険"],"国民年金":["コクミンネンキン","国民年金"],"住民税":["住民税","ジュウミンゼイ"]};
+/* 全角／半角・大文字小文字・空白や記号の違いを吸収して照合する */
+function normFixedText(s){
+ return String(s||"").normalize("NFKC").toUpperCase().replace(/[\s・･\-_\/()（）]/g,"");
+}
+/* 固定収支の予定と実明細の照合。実明細（引き落とし）を常に優先し、
+   金額が予定と少しズレていても、被った予定の方は表示しない。
+   照合の優先順位: ①名前一致（金額差は問わない）②同額＋同カテゴリ
+   ③金額が近い＋同カテゴリ＋同アカウント（名前が明細に無い場合の救済） */
 function matchFixed(plan,excludeIds){
- const keys=FIXED_KEYS[plan.memo]||[plan.memo];
+ const keys=(FIXED_KEYS[plan.memo]||[]).concat([plan.memo]).map(normFixedText).filter(Boolean);
  const pd=new Date(plan.date+"T00:00:00");
- let best=null,bestScore=1e9;
+ const planAcc=accByName(plan.accountName);
+ let best=null,bestScore=Infinity;
  for(const t of data.transactions){
   if(excludeIds&&excludeIds.has(t.id))continue;
   if(t.type!==plan.type||t.excluded)continue;
   const diff=Math.abs((new Date(t.date+"T00:00:00")-pd)/864e5);
   if(diff>10)continue;
-  const nameHit=keys.some(k=>(t.memo||"").toUpperCase().includes(k.toUpperCase()));
+  const memo=normFixedText(t.memo);
+  const nameHit=!!memo&&keys.some(k=>memo.includes(k));
   const amtDiff=Math.abs(t.amount-plan.amount);
-  if(!nameHit&&amtDiff!==0)continue;
-  if(!nameHit&&txCategoryName(t)!==plan.categoryName)continue;
-  const score=diff*1000+amtDiff-(nameHit?5000:0);
+  const catHit=txCategoryName(t)===plan.categoryName;
+  const accHit=!!(planAcc&&t.accountId===planAcc.id)||
+   (!!plan.accountName&&t.accountName===plan.accountName);
+  let tier;
+  if(nameHit)tier=0;
+  else if(amtDiff===0&&catHit)tier=1;
+  else if(catHit&&accHit&&plan.amount>=1000&&diff<=5&&
+          amtDiff<=Math.max(500,plan.amount*0.2))tier=2;
+  else continue;
+  const score=tier*10000000+(accHit?0:100000)+diff*1000+Math.min(amtDiff,999);
   if(score<bestScore){bestScore=score;best=t}
  }
  return best;
@@ -851,8 +869,8 @@ function plansWithStatus(ym){
   const hit=matchFixed(p,used);
   if(hit)used.add(hit.id);
   const overdue=!hit&&p.date<todayStr();
-  const bigDiff=hit&&Math.abs(hit.amount-p.amount)>Math.max(500,p.amount*0.2);
-  return{...p,matchedTx:hit||null,overdue,bigDiff:!!bigDiff};
+  /* 実明細と被ったら金額がズレていても予定は消し、実明細だけを正とする */
+  return{...p,matchedTx:hit||null,overdue,bigDiff:false};
  });
  const transfers=fixedTransfersForMonth(ym).map(p=>{
   const hit=matchFixedTransfer(p,used);
@@ -2063,8 +2081,7 @@ function viewHome(){
  const openFtPlans=openPlans.filter(p=>p.kind==="transfer");
  if(openFixedPlans.length)h+='<div class="sec">固定収支</div><div class="rows">'+openFixedPlans.map(planRow).join("")+"</div>";
  if(openFtPlans.length)h+='<div class="sec">固定振替</div><div class="rows">'+openFtPlans.map(planRow).join("")+"</div>";
- const matched=dayPlans.filter(p=>p.matchedTx&&p.bigDiff);
- if(matched.length)h+='<div class="sec">固定収支（金額が予定と違います）</div><div class="rows">'+matched.map(planRow).join("")+"</div>";
+ /* 実明細と被った固定収支の予定は出さない（金額が予定と違っても実明細優先） */
  if(!dayTx.length&&!openPlans.length)h+='<div class="empty">この日の明細はありません</div>';
  return h+fab;
 }
@@ -2543,22 +2560,24 @@ function monthlyDebitSummary(dateOverride,ymOverride){
   if(p.kind==="transfer"||p.type!=="expense")continue;
   const acc=accByName(p.accountName);
   if(!isSmbcBankName(p.accountName)){
-   if(acc?isCreditCardAccount(acc):isCreditCardName(p.accountName))excludedCardFixed+=p.amount;
-   else if(String(p.accountName||"").includes("銀行"))excludedOtherBankFixed+=p.amount;
-   else excludedOtherFixed+=p.amount;
+   const amt=p.matchedTx?p.matchedTx.amount:p.amount; // 実明細があれば実額優先
+   if(acc?isCreditCardAccount(acc):isCreditCardName(p.accountName))excludedCardFixed+=amt;
+   else if(String(p.accountName||"").includes("銀行"))excludedOtherBankFixed+=amt;
+   else excludedOtherFixed+=amt;
    continue;
   }
   const paid=!!(p.matchedTx&&p.matchedTx.date<=today);
-  fixedTotal+=p.amount;
+  /* 金額が予定とズレても実明細を正とする（合計も実額で数える） */
+  fixedTotal+=paid?p.matchedTx.amount:p.amount;
   if(paid)fixedPaid+=p.matchedTx.amount;else fixedRemaining+=p.amount;
-  fixedRows.push({name:p.memo,date:p.date,amount:p.amount,paid,
+  fixedRows.push({name:p.memo,date:p.date,amount:paid?p.matchedTx.amount:p.amount,paid,
    paidAmount:paid?p.matchedTx.amount:0,paidDate:paid?p.matchedTx.date:null});
  }
  fixedRows.sort((a,b)=>a.date<b.date?-1:1);
  return{ym,prevYM,today,
   cardGroups:[...groups.values()].filter(g=>g.key==="smbccard"||g.total>0||g.paid>0),
   cardDebits,cardTotal,cardPaid,cardRemaining,
-  fixedRows,fixedTotal,fixedPaid:fixedTotal-fixedRemaining,fixedRemaining,
+  fixedRows,fixedTotal,fixedPaid,fixedRemaining,
   excludedCardFixed,excludedOtherBankFixed,excludedOtherFixed,
   total:cardTotal+fixedTotal,paid:(cardTotal+fixedTotal)-(cardRemaining+fixedRemaining),
   remaining:cardRemaining+fixedRemaining};
