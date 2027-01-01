@@ -1073,11 +1073,18 @@ function applyPaypayCsvImport(imp){
    銀行残高はME残高に反映済みなので振替元は残高計算から除き
    （balanceNeutralFrom）、PayPay残高側だけ増やす。
    最終残高の指定がある分（PayPayカード負債）はそこへ合わせ、
-   指定が無い分と隣のアカウントは取り込み前の残高を保つ。 */
+   指定が無い分と隣のアカウントは取り込み前の残高を保つ。
+   Yahoo!ショッピング分はカウントしない（2027-01-01 直輝の指示）。
+   imp.removePaypayKeys（Yahoo!ショッピングのポイント獲得と対になる
+   期間限定ポイントの期限切れ）は既に取り込まれた分も削除し、
+   deletedPaypayKeys に記録して以後も取り込まない。 */
 function applyPaypayOfficialImport(imp){
  if(!imp||!imp.id||!Array.isArray(imp.transactions))return null;
  if(!Array.isArray(data.paypayOfficialImports))data.paypayOfficialImports=[];
- if(data.paypayOfficialImports.includes(imp.id)){
+ if(!Array.isArray(data.deletedPaypayKeys))data.deletedPaypayKeys=[];
+ const removeKeys=new Set(imp.removePaypayKeys||[]);
+ const pendingRemoval=data.transactions.some(t=>t.paypayKey&&removeKeys.has(t.paypayKey));
+ if(data.paypayOfficialImports.includes(imp.id)&&!pendingRemoval){
   const present=new Set(data.transactions.map(t=>t.paypayKey).filter(Boolean));
   const have=imp.transactions.filter(t=>t.paypayKey&&present.has(t.paypayKey)).length;
   if(have>0)return null; // 明細が入っている分は適用済みとして触らない
@@ -1088,6 +1095,16 @@ function applyPaypayOfficialImport(imp){
  const replaceFrom=/^\d{4}-\d{2}-\d{2}$/.test(imp.replaceFrom||"")?imp.replaceFrom:"2026-01-01";
  data.paypayOfficialImportBackup={importId:imp.id,at:new Date().toISOString()};
  const before=new Map(data.accounts.map(a=>[a.id,accBalance(a)]));
+ // Yahoo!ショッピング分（獲得＋期限切れ）を削除し、復活しないよう記録
+ let removed=0;
+ if(removeKeys.size){
+  data.transactions=data.transactions.filter(t=>{
+   if(t.paypayKey&&removeKeys.has(t.paypayKey)){removed++;return false}
+   return true;
+  });
+  for(const k of removeKeys)
+   if(!data.deletedPaypayKeys.includes(k))data.deletedPaypayKeys.push(k);
+ }
  const createdAccounts=[];
  const accs=new Map();
  for(const spec of specs){
@@ -1138,8 +1155,12 @@ function applyPaypayOfficialImport(imp){
  const seenKey=new Set(data.transactions.map(t=>t.paypayKey).filter(Boolean));
  let imported=0,duplicates=0,transfers=0;
  const importedByAccount={};
+ const deletedKeys=new Set(data.deletedPaypayKeys);
  for(const s of imp.transactions){
   if(!targetNames.includes(s.accountName))continue;
+  // Yahoo!ショッピング分と削除済みキーは今後もカウントしない
+  if((s.paypayKey&&(removeKeys.has(s.paypayKey)||deletedKeys.has(s.paypayKey)))||
+   /yahoo|ヤフー/i.test(s.memo||""))continue;
   if(s.paypayKey&&seenKey.has(s.paypayKey)){duplicates++;continue}
   const key=s.date+"|"+s.type+"|"+s.amount+"|"+s.accountName;
   if((existing.get(key)||0)>0){existing.set(key,existing.get(key)-1);duplicates++;continue}
@@ -1181,7 +1202,7 @@ function applyPaypayOfficialImport(imp){
  data.transactions.sort((a,b)=>a.date<b.date?-1:1);
  if(!data.paypayOfficialImports.includes(imp.id))data.paypayOfficialImports.push(imp.id);
  const result={id:imp.id,at:new Date().toISOString(),imported,duplicates,
-  replaced,transfers,importedByAccount,createdAccounts,
+  replaced,removed,transfers,importedByAccount,createdAccounts,
   addedCategories:[...new Set(addedCategories)],
   balanceMatched:mismatched.length===0,mismatched};
  data.paypayOfficialImportResult=result;
