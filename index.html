@@ -10,8 +10,11 @@
 <meta name="theme-color" content="#000000">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-:root{--bg:#000;--card:#1c1c1e;--card2:#2c2c2e;--ink:#fff;--mut:#98989f;--line:#38383a;
---green:#30d158;--red:#ff453a;--blue:#0a84ff;--orange:#ff9f0a;--accent:#0a84ff;color-scheme:dark}
+/* 毎日家計簿スクショ寄りの色使い: 黒背景、プラス/収入はミントグリーン、
+   マイナス/支出/負債はサーモンレッド、タグと補助文字はグレー、アイコンはカラフル。
+   --blue は旧名のまま「収入・プラス」の色として使う（レイアウトは不変） */
+:root{--bg:#000;--card:#161618;--card2:#2a2a2d;--ink:#fff;--mut:#a1a1a8;--line:#333336;
+--green:#2fd68f;--red:#ff6b6b;--blue:#2fd68f;--orange:#ffb340;--accent:#2fd68f;color-scheme:dark}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%;overflow-x:hidden}
 html,body{width:100%;max-width:100%;overflow-x:hidden}
@@ -21,7 +24,7 @@ padding-bottom:calc(74px + env(safe-area-inset-bottom)*.25)}
 button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 input,select,textarea{font:inherit;color:var(--ink);font-size:16px!important}
 .wrap{width:100%;max-width:480px;margin:0 auto;overflow-x:hidden;padding:calc(74px + env(safe-area-inset-top)) 14px 14px}
-.mut{color:var(--mut)} .green{color:var(--green)} .red{color:var(--red)} .blue{color:var(--blue)} .white{color:var(--ink)}
+.mut{color:var(--mut)} .green{color:var(--green)} .red{color:var(--red)} .blue{color:var(--blue)} .orange{color:var(--orange)} .white{color:var(--ink)}
 /* header: 上部固定・透過バー。タイトルは左右ボタンの幅に影響されず中央固定。
    ぼかしはグラデーション: 上ほど強く黒くぼけ、下端は境界なくコンテンツへ溶ける */
 .hd,.accd-top{position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;z-index:40;
@@ -41,32 +44,32 @@ mask-image:linear-gradient(to bottom,#000 0%,rgba(0,0,0,.7) 55%,transparent 100%
 -webkit-mask-image:linear-gradient(to bottom,#000 0%,rgba(0,0,0,.7) 55%,transparent 100%)}
 .hd .ttl,.accd-top .ttl{position:absolute;left:50%;top:calc(env(safe-area-inset-top) + 30px);transform:translate(-50%,-50%);
 font-size:17px;font-weight:700;text-align:center;white-space:nowrap;pointer-events:none;max-width:calc(100% - 190px);overflow:hidden;text-overflow:ellipsis}
-.hd .circle,.hd .seg{background:rgba(44,44,46,.72)}
+.hd .circle,.hd .seg{background:rgba(42,42,45,.78)}
 .pill{background:var(--card);border-radius:999px;padding:8px 16px;font-weight:600;font-size:14px}
 .circle{width:44px;height:44px;border-radius:50%;background:var(--card);display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
 .seg{display:flex;background:var(--card);border-radius:999px;padding:4px}
 .seg button{flex:1;min-width:0;padding:7px 14px;border-radius:999px;color:var(--mut);font-weight:600;white-space:nowrap}
-.seg button.on{background:var(--card2);color:var(--accent)}
+.seg button.on{background:var(--card2);color:var(--ink)}
 /* calendar */
 .cal-head{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 8px}
 .cal-head .ym{font-size:16px;font-weight:600;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .cal-head button{color:var(--mut);font-size:19px;font-weight:300;padding:2px 10px}
 .dow,.cal{display:grid;grid-template-columns:repeat(7,1fr)}
 .dow div{text-align:center;color:var(--mut);font-size:10px;font-weight:500;letter-spacing:.18em;padding:3px 0 5px;border-bottom:1px solid var(--line)}
-.cal div{min-height:52px;padding:5px 1px 3px;text-align:center;border-bottom:1px solid #1c1c1e;position:relative;cursor:pointer}
+.cal div{min-height:52px;padding:5px 1px 3px;text-align:center;border-bottom:1px solid #161618;position:relative;cursor:pointer}
 .cal .d{font-size:12.5px;font-weight:400;line-height:1.25;font-variant-numeric:tabular-nums}
 .cal .other .d{color:#48484a}
 .cal .today{border:1px solid #fff;border-radius:10px}
-.cal .sel{background:#1c1c1e;border-radius:10px}
+.cal .sel{background:#161618;border-radius:10px}
 .cal .dots{display:flex;justify-content:center;gap:3px;height:5px;margin-top:5px}
 .cal .dot{width:5px;height:5px;border-radius:50%;flex:none}
-.cal .dot-exp{background:var(--red)} .cal .dot-inc{background:var(--blue)} .cal .dot-plan{background:var(--green)} .cal .dot-tra{background:var(--ink)}
+.cal .dot-exp{background:var(--red)} .cal .dot-inc{background:var(--blue)} .cal .dot-plan{background:var(--orange)} .cal .dot-tra{background:var(--ink)}
 .badge{display:block;background:none;padding:0;font-size:8px;font-weight:500;letter-spacing:-.02em;line-height:1.5;white-space:nowrap;overflow:hidden}
-.b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--ink)}.b-plan{color:var(--green)}
+.b-exp{color:var(--red)}.b-inc{color:var(--blue)}.b-tra{color:var(--ink)}.b-plan{color:var(--orange)}
 /* list */
 .sec{color:var(--mut);font-weight:700;margin:18px 2px 8px;font-size:15px}
 .rows{background:var(--card);border-radius:14px;overflow:hidden}
-.row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #2c2c2e;cursor:pointer}
+.row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid #2a2a2d;cursor:pointer}
 .row:last-child{border-bottom:0}
 .row .ic{font-size:24px;width:34px;text-align:center;flex:none;color:#fff;display:flex;align-items:center;justify-content:center}
 .ic svg{width:26px;height:26px;display:block}
@@ -82,7 +85,7 @@ table.rank td svg{width:19px;height:19px;vertical-align:-4px;margin-right:6px}
 /* day list (縦型・日別合計) */
 .day-card{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
 .day-head{display:flex;align-items:baseline;gap:6px;padding:11px 14px;cursor:pointer}
-.day-card.open .day-head{border-bottom:1px solid #2c2c2e;padding-bottom:7px}
+.day-card.open .day-head{border-bottom:1px solid #2a2a2d;padding-bottom:7px}
 .day-head .chev{color:var(--mut);font-size:11px;flex:none;transition:transform .15s}
 .day-card.open .day-head .chev{transform:rotate(90deg)}
 .day-head .dnum{font-size:15px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -128,11 +131,11 @@ display:flex;align-items:center;justify-content:center}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;vertical-align:-1px}
 table.rank{width:100%;border-collapse:collapse}
 table.rank th{color:var(--ink);text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
-table.rank td{padding:11px 6px;border-bottom:1px solid #2c2c2e;font-size:16px}
+table.rank td{padding:11px 6px;border-bottom:1px solid #2a2a2d;font-size:16px}
 table.rank .r{text-align:right}
 table.rank tr.tap{cursor:pointer}
 .legend .tap{cursor:pointer}
-.ana-sort{background:rgba(44,44,46,.72);border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;flex:none}
+.ana-sort{background:rgba(42,42,45,.78);border-radius:999px;padding:9px 14px;font-size:13px;font-weight:600;flex:none}
 /* 分析: 日毎・月毎・年毎の収支棒グラフ */
 .ana-bar-sec{background:var(--card);border-radius:16px;padding:14px 12px 12px;flex:1;min-height:0}
 .ana-bar-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;font-weight:700}
@@ -171,10 +174,10 @@ display:flex;flex-direction:column;justify-content:center}
 .ana-dots i{width:8px;height:8px;border-radius:50%;background:#48484a;display:block}
 .ana-dots button.on i{background:#fff}
 /* nav */
-.nav{position:fixed;left:10px;right:10px;bottom:calc(3px + env(safe-area-inset-bottom)*.25);background:rgba(28,28,30,.96);
+.nav{position:fixed;left:10px;right:10px;bottom:calc(3px + env(safe-area-inset-bottom)*.25);background:rgba(22,22,24,.96);
 border-radius:999px;display:flex;padding:6px;z-index:30;box-shadow:0 4px 24px rgba(0,0,0,.6)}
 .nav button{flex:1;padding:5px 0 3px;font-size:10.5px;color:#d1d1d6;display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:999px}
-.nav button.on{background:var(--card2);color:var(--accent)}
+.nav button.on{background:var(--card2);color:var(--ink)}
 .nav .ic{display:block;line-height:0}
 .nav .ic svg{width:23px;height:23px;display:block}
 .today-fab{position:fixed;right:16px;bottom:calc(80px + env(safe-area-inset-bottom)*.25);width:56px;height:56px;border-radius:50%;
@@ -182,13 +185,13 @@ background:var(--ink);color:#000;font-size:14px;font-weight:700;z-index:31;box-s
 display:flex;align-items:center;justify-content:center}
 /* form/modal */
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:50;display:flex;align-items:flex-end}
-.sheet{background:#1c1c1e;width:100%;max-width:480px;margin:0 auto;border-radius:20px 20px 0 0;
+.sheet{background:#161618;width:100%;max-width:480px;margin:0 auto;border-radius:20px 20px 0 0;
 padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:92lvh;overflow-y:auto;overflow-x:hidden}
 .sheet h2{margin:0 0 14px;font-size:17px;text-align:center}
 .field{margin-bottom:13px;min-width:0;max-width:100%}.field label{display:block;color:var(--mut);font-size:12px;margin-bottom:5px}
 .field input,.field select{width:100%;min-width:0;max-width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:11px;background:#000;outline:none}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;border-radius:999px;
-background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:10px}
+background:var(--accent);color:#04150c;font-weight:700;font-size:15px;margin-top:10px}
 .btn-sub{background:var(--card2);color:var(--ink)}
 .btn-danger{background:none;color:var(--red);border:1px solid var(--line)}
 .btn:disabled{opacity:.55}
@@ -200,16 +203,16 @@ background:var(--accent);color:#fff;font-weight:700;font-size:15px;margin-top:10
 .cat-cell .nm{font-size:13.5px;font-weight:600}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(78px + env(safe-area-inset-bottom)*.25);
 background:var(--card2);color:var(--ink);padding:11px 18px;border-radius:999px;z-index:60;font-size:13.5px;max-width:92vw;text-align:center}
-.sync-ind{position:fixed;left:50%;transform:translate(-50%,-8px);top:calc(64px + env(safe-area-inset-top));background:rgba(44,44,46,.82);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--ink);padding:6px 14px;border-radius:999px;z-index:65;font-size:12px;pointer-events:none;opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
+.sync-ind{position:fixed;left:50%;transform:translate(-50%,-8px);top:calc(64px + env(safe-area-inset-top));background:rgba(42,42,45,.85);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);color:var(--ink);padding:6px 14px;border-radius:999px;z-index:65;font-size:12px;pointer-events:none;opacity:0;transition:opacity .25s,transform .25s;white-space:nowrap}
 .sync-ind.on{opacity:1;transform:translate(-50%,0)}
 /* 全画面右上の同期ボタン（既存の右上ボタンの左隣） */
-.sync-btn{width:44px;height:44px;border-radius:50%;background:rgba(44,44,46,.72);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.sync-btn{width:44px;height:44px;border-radius:50%;background:rgba(42,42,45,.78);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;padding:0}
 .sync-btn svg{width:22px;height:22px;display:block}
 .hd .sync-btn,.accd-top .sync-btn{margin-left:auto}
 .sync-btn.syncing svg{animation:sync-spin .8s linear infinite}
 @keyframes sync-spin{to{transform:rotate(360deg)}}
 .empty{color:var(--mut);text-align:center;padding:28px 0}
-.link-row{display:flex;justify-content:space-between;align-items:center;padding:15px 14px;border-bottom:1px solid #2c2c2e;cursor:pointer;font-size:16px}
+.link-row{display:flex;justify-content:space-between;align-items:center;padding:15px 14px;border-bottom:1px solid #2a2a2d;cursor:pointer;font-size:16px}
 .link-row:last-child{border-bottom:0}
 input[type="date"]{-webkit-appearance:none;appearance:none;text-align:left}
 img,svg,table{max-width:100%}
@@ -235,9 +238,9 @@ img,svg,table{max-width:100%}
 .entry-amt::placeholder{color:var(--mut);font-size:14px}
 .entry-memo{width:100%;min-height:130px;background:none;border:0;outline:none;resize:none;padding:12px 0;font-size:16px!important;line-height:1.6}
 .entry-memo::placeholder{color:var(--mut);font-size:14px}
-.entry-btns{position:fixed;left:0;right:0;bottom:0;z-index:55;width:100%;max-width:480px;margin:0 auto;display:flex;gap:12px;padding:8px 14px calc(5px + env(safe-area-inset-bottom)*.3);background:rgba(0,0,0,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:0.5px solid #1c1c1e}
+.entry-btns{position:fixed;left:0;right:0;bottom:0;z-index:55;width:100%;max-width:480px;margin:0 auto;display:flex;gap:12px;padding:8px 14px calc(5px + env(safe-area-inset-bottom)*.3);background:rgba(0,0,0,.92);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:0.5px solid #161618}
 .entry-btns button{flex:1;height:46px;border-radius:999px;background:var(--card2);font-weight:500;font-size:15px}
-.entry-btns button.primary{background:var(--accent);color:#fff}
+.entry-btns button.primary{background:var(--accent);color:#04150c}
 .entry-btns button.danger{color:var(--red)}
 /* 新規追加でもタブバー表示: 保存バーはタブバーの上 */
 .tx-modal .entry-sheet{padding-bottom:calc(152px + env(safe-area-inset-bottom)*.3)}
@@ -257,7 +260,7 @@ img,svg,table{max-width:100%}
 .cat-grid .cat-cell{padding:16px 2px 13px;border-radius:14px}
 .cat-grid .cat-cell .nm{font-size:12.5px;font-weight:500;line-height:1.35;display:block;word-break:break-all}
 .cat-cell .ic svg{width:27px;height:27px}
-.cat-cell.add .plus{width:27px;height:27px;border-radius:50%;background:var(--accent);color:#fff;
+.cat-cell.add .plus{width:27px;height:27px;border-radius:50%;background:var(--accent);color:#04150c;
  display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:500;margin:0 auto 5px;line-height:1}
 .cat-cell.sel{border-color:var(--accent)}
 .cat-note{color:var(--mut);font-size:12px;margin:0 2px 12px}
@@ -269,17 +272,17 @@ img,svg,table{max-width:100%}
 
 
 /* account detail / month detail */
-.accd-back{width:44px;height:44px;border-radius:50%;background:rgba(44,44,46,.72);font-size:22px;flex:none;line-height:1}
+.accd-back{width:44px;height:44px;border-radius:50%;background:rgba(42,42,45,.78);font-size:22px;flex:none;line-height:1}
 .row.sel{box-shadow:inset 0 0 0 2px var(--accent)}
-.acc-sort-btn{height:44px;border-radius:999px;background:rgba(44,44,46,.72);padding:0 16px;font-weight:600;font-size:13.5px;flex:none}
-.acc-sort-btn.on{background:var(--accent);color:#fff}
+.acc-sort-btn{height:44px;border-radius:999px;background:rgba(42,42,45,.78);padding:0 16px;font-weight:600;font-size:13.5px;flex:none}
+.acc-sort-btn.on{background:var(--accent);color:#04150c}
 .drag-handle{flex:none;width:40px;height:48px;margin:-6px -8px -6px 0;display:flex;align-items:center;justify-content:center;
  touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;color:#8e8e93}
 .drag-handle svg{width:22px;height:22px;display:block;pointer-events:none}
 .rows.sorting .row{cursor:default}
 .row.dragging{position:relative;z-index:5;background:var(--card2);box-shadow:0 6px 18px rgba(0,0,0,.55);border-radius:12px;cursor:grabbing}
 .row.dragging .drag-handle{cursor:grabbing;color:#fff}
-.accd-edit{height:44px;border-radius:999px;background:rgba(44,44,46,.72);padding:0 20px;font-weight:600;font-size:14px;flex:none}
+.accd-edit{height:44px;border-radius:999px;background:rgba(42,42,45,.78);padding:0 20px;font-weight:600;font-size:14px;flex:none}
 .accd-period{color:var(--mut);font-weight:600;font-size:15px;margin:20px 2px 8px}
 .accd-prow{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:14px 16px;cursor:pointer}
 .accd-prow .left{font-size:15px;line-height:1.65;font-variant-numeric:tabular-nums}
@@ -294,15 +297,15 @@ img,svg,table{max-width:100%}
 .accd-bottom .seg button.on{color:#fff}
 .accd-bottom .charge{height:56px;border-radius:999px;background:var(--card);padding:0 24px;font-weight:600;font-size:15px;flex:none}
 .accd-pad{height:92px}
-.accm-tools{display:flex;background:rgba(44,44,46,.72);border-radius:999px;padding:4px;flex:none}
+.accm-tools{display:flex;background:rgba(42,42,45,.78);border-radius:999px;padding:4px;flex:none}
 .accm-tools button{width:48px;height:38px;display:flex;align-items:center;justify-content:center;font-size:20px}
 .accm-tools .ic{display:flex}.accm-tools svg{width:22px;height:22px}
 .accm-day{margin:22px 2px 8px}
 .accm-day .d{font-size:16px;font-weight:700}
 .accm-day .s{color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}
-.amt-badge{background:rgba(10,132,255,.22);color:var(--blue);border-radius:8px;padding:1px 8px}
+.amt-badge{background:rgba(47,214,143,.20);color:var(--green);border-radius:8px;padding:1px 8px}
 /* アカウント左スワイプ（編集=緑・削除=赤） */
-.acc-swipe{position:relative;overflow:hidden;border-bottom:1px solid #2c2c2e;background:#000}
+.acc-swipe{position:relative;overflow:hidden;border-bottom:1px solid #2a2a2d;background:#000}
 .acc-swipe:last-child{border-bottom:0}
 .acc-swipe .row{position:relative;z-index:1;background:var(--card);border-bottom:0;touch-action:pan-y;
  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;will-change:transform}
@@ -317,14 +320,14 @@ img,svg,table{max-width:100%}
 .row .main.acc-main{display:flex;align-items:center;gap:8px}
 .acc-name-wrap{flex:1;min-width:0}
 .acc-ex-tag{display:inline-block;margin-left:8px;padding:1px 9px;border-radius:999px;
- background:rgba(255,159,10,.18);color:var(--orange);font-size:11.5px;font-weight:600;vertical-align:1px}
+ background:#2e2e31;color:#c9c9cf;font-size:11.5px;font-weight:600;vertical-align:1px}
 /* 非計上でも薄くせず白字のまま */
 .row.acc-excluded .ic,.row.acc-excluded .main,.row.acc-excluded .name{color:#fff;opacity:1}
 /* アカウント追加・編集（毎日家計簿風カード行） */
 .acc-form-top{display:flex;align-items:center;gap:10px;margin:4px 0 18px}
 .acc-form-top .ttl{flex:1;text-align:center;font-size:16px;font-weight:700;min-width:0}
 .acc-form-card{background:var(--card);border-radius:18px;padding:2px 16px;margin-bottom:14px}
-.acc-form-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:0.5px solid #2c2c2e;font-size:15px;min-width:0}
+.acc-form-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 0;border-top:0.5px solid #2a2a2d;font-size:15px;min-width:0}
 .acc-form-row:first-child{border-top:0}
 .acc-form-row .lb{flex:none}
 .acc-form-row input[type="text"],.acc-form-row input[type="number"]{margin-left:auto;min-width:0;flex:1;text-align:right;background:none;border:0;outline:none;font-size:16px!important}
@@ -372,7 +375,7 @@ button.acc-form-row{width:100%;text-align:left}
 .budget-sum .lb{color:var(--ink);font-size:15px;font-weight:600}
 .budget-sum .v{text-align:right;font-size:20px;font-weight:700;white-space:nowrap}
 .budget-cat-head{display:flex;justify-content:space-between;align-items:baseline;color:var(--mut);font-weight:700;margin:16px 2px 6px;font-size:14px;font-variant-numeric:tabular-nums}
-.budget-row{display:flex;gap:12px;padding:13px 2px;border-bottom:1px solid #2c2c2e;align-items:center}
+.budget-row{display:flex;gap:12px;padding:13px 2px;border-bottom:1px solid #2a2a2d;align-items:center}
 .budget-sum .v.tap{cursor:pointer}
 .budget-row .ic{width:34px;flex:none;display:flex;align-items:flex-start;justify-content:center;color:#fff;padding-top:2px}
 .budget-row .ic svg{width:26px;height:26px;display:block}
@@ -406,7 +409,7 @@ const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMo
 const ymOf=d=>d.slice(0,7);
 function toast(msg,ms){const t=$("#toast");t.innerHTML='<div class="toast">'+esc(msg)+"</div>";setTimeout(()=>t.innerHTML="",ms||2600)}
 
-/* 白単色SVGアイコン（currentColor） */
+/* SVGアイコン（currentColor。色は ICON_COLORS / accIcon で付ける） */
 const P={
  plate:'<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="3"/><path d="M3.5 4v5M3.5 4v16M6 4v4a2.5 2.5 0 0 1-5 0V4M20.5 4c-1.4 1.8-2 4-2 6.5 0 1.7.8 2.5 2 2.5v7"/>',
  fork:'<path d="M7 3v7M4.5 3v4a2.5 2.5 0 0 0 5 0V3M7 10v11M17 3c-1.8 2-2.5 4.5-2.5 7 0 2 .9 3 2.5 3v8"/>',
@@ -479,7 +482,14 @@ function iconRegistry(){
  }
  return out;
 }
-function svgIcon(key){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(P[key]||P.tag)+"</svg>"}
+const ICON_COLORS={wallet:"#ff9f43",cash:"#2fd68f",bank:"#2fbfa5",card:"#8b7cf6",iccard:"#35c759",
+chart:"#5e9bff",coinbag:"#ffb340",banknote:"#2fd68f",coins:"#ffd60a",person:"#ff8fab",yen:"#ffb340",
+plate:"#ff8a5c",fork:"#ffb340",train:"#5e9bff",bus:"#64d2ff",lotus:"#ff8fab",plane:"#64d2ff",
+shirt:"#bf5af2",sofa:"#d99a5c",heart:"#ff6482",car:"#5e9bff",medical:"#ff6b6b",briefcase:"#d99a5c",
+gift:"#ff8fab",book:"#64d2ff",dice:"#bf5af2",repay:"#c9c9cf",lend:"#2fd68f",borrow:"#ff8a5c",
+sliders:"#a1a1a8",cigarette:"#a1a1a8",receipt:"#c9c9cf",star:"#ffd60a",tag:"#64d2ff",question:"#a1a1a8"};
+function svgIcon(key,color){const c=color||ICON_COLORS[key];
+ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"'+(c?' style="color:'+c+'"':"")+">"+(P[key]||P.tag)+"</svg>"}
 function catIcon(c){if(!c)return svgIcon("question");return svgIcon(P[c.icon]?c.icon:(CAT_ICON_BY_NAME[c.name]||"tag"))}
 function migrateCatIcons(){for(const kind of["expense","income"])for(const c of data.categories[kind]||[])c.icon=P[c.icon]?c.icon:(CAT_ICON_BY_NAME[c.name]||"tag")}
 function accIconKeyByName(name){const n=String(name||"");
@@ -493,7 +503,11 @@ function accIconKeyByName(name){const n=String(name||"");
  if(n.includes("銀行"))return"bank";
  if(n.includes("カード")||/olive|amazon/i.test(n))return"card";
  return"bank"}
-function accIcon(a){if(!a)return svgIcon("bank");return svgIcon(P[a.icon]?a.icon:accIconKeyByName(a.name))}
+function accIcon(a){if(!a)return svgIcon("bank");
+ const key=P[a.icon]?a.icon:accIconKeyByName(a.name),n=a.name||"";
+ const c=n.includes("三井住友")?"#00c48c":n.includes("楽天")?"#ff5a6e":/paypay/i.test(n)?"#ff5a5a":
+  /suica/i.test(n)?"#35c759":null;
+ return svgIcon(key,c)}
 function migrateAccIcons(){for(const a of data.accounts||[])a.icon=P[a.icon]?a.icon:accIconKeyByName(a.name)}
 const EXP_CATS=[["外食","plate"],["食費","fork"],["通勤費","train"],["交通費","bus"],["健康美容","lotus"],["趣味娯楽","plane"],["服","shirt"],["日用品","sofa"],["女遊び","heart"],["車","car"],["税金","yen"],["医療","medical"],["仕事","briefcase"],["株式投資","chart"],["プレゼント","gift"],["学習","book"],["ギャンブル","dice"],["返済","repay"],["貸付","lend"],["調整","sliders"],["煙草","cigarette"]];
 const INC_CATS=[["給与","banknote"],["チップ","coinbag"],["経費","receipt"],["ポイント付与","star"],["メルカリ","tag"],["ギャンブル","dice"],["株式投資","chart"],["借入","borrow"],["返済","repay"],["税金","yen"],["調整","sliders"]];
@@ -2190,8 +2204,8 @@ function viewHome(){
    const openFt=dayOpenPlans.filter(p=>p.kind==="transfer");
    const openFixedExp=openFixed.filter(p=>p.type!=="income");
    const openFixedInc=openFixed.filter(p=>p.type==="income");
-   if(openFixedExp.length)parts.push('固定支出 <span class="green">'+fmt(openFixedExp.reduce((a,p)=>a+p.amount,0))+"</span>");
-   if(openFixedInc.length)parts.push('固定収入 <span class="green">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
+   if(openFixedExp.length)parts.push('固定支出 <span class="orange">'+fmt(openFixedExp.reduce((a,p)=>a+p.amount,0))+"</span>");
+   if(openFixedInc.length)parts.push('固定収入 <span class="orange">'+fmt(openFixedInc.reduce((a,p)=>a+p.amount,0))+"</span>");
    if(openFt.length)parts.push('固定振替 <span class="white">'+fmt(openFt.reduce((a,p)=>a+p.amount,0))+"</span>");
    const open=openDays.has(date);
    h+='<div class="day-card'+(open?" open":"")+'" data-date="'+date+'"><div class="day-head'+(parts.length>=3?" many":"")+'" onclick="toggleDay(\''+date+'\')" aria-expanded="'+open+'">'+
@@ -3340,7 +3354,7 @@ function cardUsageRepayTotals(a,txs){
  for(const t of txs){const p=cardUsageRepay(t,a);usage+=p.usage;repay+=p.repay}
  return{usage,repay};
 }
-const debtCls=n=>n<0?"blue":"red"; // 負債は赤（過払いで負なら青）
+const debtCls=n=>n<0?"blue":"red"; // 負債は赤（過払いで負なら緑）
 window.openAccDetail=id=>{accDetailId=id;accDetailMode="month";view="accDetail";render();window.scrollTo(0,0)};
 window.backToAccounts=()=>{view="accounts";render();window.scrollTo(0,0)};
 window.setAccDetailMode=m=>{accDetailMode=m;render()};
@@ -3507,7 +3521,7 @@ function viewAccMonth(){
 }
 
 /* ---------- analysis ---------- */
-const PIE_COLORS=["#0a84ff","#ff453a","#ff9f0a","#ffd60a","#a6c93c","#30d158","#64d2ff","#bf5af2","#ff6482","#ac8e68","#98989f"];
+const PIE_COLORS=["#2fd68f","#ff6b6b","#ffb340","#ffd60a","#64d2ff","#bf5af2","#ff6482","#5e9bff","#a6c93c","#ac8e68","#98989f"];
 /* 収支棒グラフの集計（振替・除外は含めない）:
    day=表示中(anaYM)の月の日ごと / month=表示中の年の月ごと / year=データのある年ごと */
 function anaBarBuckets(){
@@ -3869,7 +3883,7 @@ function viewBudget(){
  const frac=pct==null?0:Math.max(0,Math.min(1,pct/100));
  const overFrac=pct==null?0:Math.max(0,Math.min(1,(pct-100)/100));
  const ring='<div class="budget-ring"><svg viewBox="0 0 132 132">'+
-  '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="#38383a" stroke-width="7"/>'+
+  '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="#333336" stroke-width="7"/>'+
   '<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="var(--blue)" stroke-width="7" stroke-linecap="round"'+
   ' stroke-dasharray="'+(C*frac).toFixed(1)+" "+C.toFixed(1)+'"/>'+
   (overFrac>0?'<circle cx="66" cy="66" r="'+R+'" fill="none" stroke="var(--red)" stroke-width="7" stroke-linecap="round"'+
